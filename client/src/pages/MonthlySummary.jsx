@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import api from "../api/axios";
 import { getBudgetSummary } from "../api/budget";
 import { getLiabilitySummary } from "../api/liabilities";
+import { IncomeExpenseComparison, NetFlowCard } from "../components/CashFlowCards";
+import { formatCurrency, getFlowBarPercent, loadPersonalTransactions, summarizeMonth } from "../utils/monthlyCashFlow";
 import Sidebar from "../components/Sidebar";
 
 const CURRENT_MONTH = new Date().getMonth();
@@ -36,12 +38,6 @@ const importSourceOptions = [
   { key: "pdf", label: "PDF" },
 ];
 
-const formatCurrency = (value) =>
-  new Intl.NumberFormat("en-CA", {
-    style: "currency",
-    currency: "CAD",
-  }).format(Number(value || 0));
-
 const normalizeTransaction = (item, type) => ({
   ...item,
   transactionType: type,
@@ -59,15 +55,10 @@ const getItemDate = (item) => {
 };
 
 const getStatusTone = (status) => {
-  if (status === "safe") return "bg-emerald-50 text-emerald-700";
-  if (status === "warning") return "bg-amber-50 text-amber-700";
-  if (status === "over") return "bg-rose-50 text-rose-700";
+  if (status === "safe") return "bg-emerald-50 text-emerald-900";
+  if (status === "warning") return "bg-amber-50 text-amber-900";
+  if (status === "over") return "bg-rose-50 text-rose-900";
   return "bg-slate-100 text-slate-600";
-};
-
-const getFlowBarPercent = (value, maxValue) => {
-  if (!maxValue) return 0;
-  return Math.max(4, Math.round((Number(value || 0) / maxValue) * 100));
 };
 
 const createEmptyImportSourceSummary = () => ({
@@ -126,51 +117,40 @@ const MonthlySummary = () => {
     return Array.from({ length: 8 }, (_, index) => current - index);
   }, []);
 
+  const pending = useRef(null);
   const fetchSummaryData = useCallback(async () => {
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
     try {
       setLoading(true);
       setError("");
 
-      const [incomeResult, expenseResult, budgetResult, debtResult] =
-        await Promise.allSettled([
-          api.get("/income"),
-          api.get("/expenses"),
-          getBudgetSummary(),
-          getLiabilitySummary(),
-        ]);
+      const [transactions, budgetResult, debtResult] = await Promise.allSettled([
+        loadPersonalTransactions(api, request.signal),
+        getBudgetSummary(),
+        getLiabilitySummary(),
+      ]);
 
-      if (incomeResult.status === "fulfilled") {
-        setIncome(Array.isArray(incomeResult.value.data) ? incomeResult.value.data : []);
-      } else {
-        setIncome([]);
+      if (request.signal.aborted) return;
+      if (transactions.status === "rejected") {
+        setError("Failed to load monthly transaction data. Refresh to try again.");
+        return;
       }
-
-      if (expenseResult.status === "fulfilled") {
-        setExpenses(
-          Array.isArray(expenseResult.value.data) ? expenseResult.value.data : []
-        );
-      } else {
-        setExpenses([]);
-      }
-
+      setIncome(transactions.value.income);
+      setExpenses(transactions.value.expenses);
       setBudgetSummary(
         budgetResult.status === "fulfilled" ? budgetResult.value : null
       );
       setDebtSummary(debtResult.status === "fulfilled" ? debtResult.value : null);
-
-      if (
-        incomeResult.status === "rejected" ||
-        expenseResult.status === "rejected"
-      ) {
-        setError("Failed to load monthly transaction data.");
-      }
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     fetchSummaryData();
+    return () => pending.current?.abort();
   }, [fetchSummaryData]);
 
   const summary = useMemo(() => {
@@ -179,31 +159,8 @@ const MonthlySummary = () => {
       normalizeTransaction(item, "expense")
     );
 
-    const periodIncome = normalizedIncome.filter((item) => {
-      const date = getItemDate(item);
-      return (
-        date &&
-        date.getMonth() === selectedMonth &&
-        date.getFullYear() === selectedYear
-      );
-    });
-    const periodExpenses = normalizedExpenses.filter((item) => {
-      const date = getItemDate(item);
-      return (
-        date &&
-        date.getMonth() === selectedMonth &&
-        date.getFullYear() === selectedYear
-      );
-    });
-
-    const incomeTotal = periodIncome.reduce(
-      (sum, item) => sum + Number(item.amount || 0),
-      0
-    );
-    const expenseTotal = periodExpenses.reduce(
-      (sum, item) => sum + Number(item.amount || 0),
-      0
-    );
+    const cashFlow = summarizeMonth(normalizedIncome, normalizedExpenses, selectedMonth, selectedYear);
+    const { periodIncome, periodExpenses } = cashFlow;
 
     const categoryTotals = periodExpenses.reduce((accumulator, expense) => {
       const category = expense.category || "Other";
@@ -224,42 +181,34 @@ const MonthlySummary = () => {
       incomeItems: periodIncome,
       expenseItems: periodExpenses,
     });
-    const maxFlowAmount = Math.max(incomeTotal, expenseTotal, 1);
     const maxCategoryAmount = Math.max(
       ...topCategories.map((category) => Number(category.amount || 0)),
-      1
+      0
     );
     const insights = [];
 
-    if (expenseTotal > incomeTotal) {
+    if (cashFlow.net < 0) {
       insights.push("Your expenses are higher than income for this month.");
     }
 
-    if (["warning", "over"].includes(budgetSummary?.status)) {
+    const currentMonth = selectedMonth === CURRENT_MONTH && selectedYear === CURRENT_YEAR;
+    if (currentMonth && ["warning", "over"].includes(budgetSummary?.status)) {
       insights.push(
         "Monthly Control shows you are close to or over your spending limit."
       );
     }
 
-    if (Number(debtSummary?.monthlyDebtPressure || 0) > 0) {
+    if (currentMonth && Number(debtSummary?.monthlyDebtPressure || 0) > 0) {
       insights.push("Debt payments are adding pressure this month.");
     }
 
     return {
-      incomeTotal,
-      expenseTotal,
-      net: incomeTotal - expenseTotal,
-      maxFlowAmount,
+      ...cashFlow,
       maxCategoryAmount,
       insights,
       topCategories,
       recentTransactions,
       importSourceSummary,
-      hasData: periodIncome.length > 0 || periodExpenses.length > 0,
-      periodLabel: new Date(selectedYear, selectedMonth, 1).toLocaleString(
-        "default",
-        { month: "long", year: "numeric" }
-      ),
     };
   }, [budgetSummary?.status, debtSummary?.monthlyDebtPressure, income, expenses, selectedMonth, selectedYear]);
 
@@ -272,14 +221,14 @@ const MonthlySummary = () => {
           <h1 className="text-3xl font-black text-slate-900 md:text-4xl">
             Monthly Summary
           </h1>
-          <p className="mt-2 max-w-3xl text-slate-500">
-            Review monthly income, expenses, balance, budget pace, and debt
+          <p className="mt-2 max-w-3xl text-slate-600">
+            Review monthly income, expenses, net cash flow, budget pace, and debt
             pressure.
           </p>
         </header>
 
         {error && (
-          <div className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">
+          <div className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900">
             {error}
           </div>
         )}
@@ -287,13 +236,13 @@ const MonthlySummary = () => {
         <section className="mb-8 rounded-3xl border border-slate-100 bg-white p-5 shadow-sm md:p-6">
           <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div>
-              <p className="mb-2 text-xs font-black uppercase tracking-widest text-slate-400">
+              <p className="mb-2 text-xs font-black uppercase tracking-widest text-slate-600">
                 Active Period
               </p>
               <h2 className="text-2xl font-black text-slate-900">
                 {summary.periodLabel}
               </h2>
-              <p className="text-sm text-slate-500">
+              <p className="text-sm text-slate-600">
                 Select a month to review personal money movement.
               </p>
             </div>
@@ -302,7 +251,7 @@ const MonthlySummary = () => {
               <select
                 value={selectedMonth}
                 onChange={(event) => setSelectedMonth(Number(event.target.value))}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700"
+                className="rounded-xl border border-slate-500 dark:border-slate-400 px-3 py-2 text-sm font-semibold text-slate-700"
               >
                 {MONTH_OPTIONS.map((month) => (
                   <option key={month.value} value={month.value}>
@@ -314,7 +263,7 @@ const MonthlySummary = () => {
               <select
                 value={selectedYear}
                 onChange={(event) => setSelectedYear(Number(event.target.value))}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700"
+                className="rounded-xl border border-slate-500 dark:border-slate-400 px-3 py-2 text-sm font-semibold text-slate-700"
               >
                 {yearOptions.map((year) => (
                   <option key={year} value={year}>
@@ -325,8 +274,9 @@ const MonthlySummary = () => {
 
               <button
                 type="button"
+                disabled={loading}
                 onClick={fetchSummaryData}
-                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-800"
+                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-800 dark:bg-slate-200 dark:text-slate-950 dark:hover:bg-white"
               >
                 Refresh
               </button>
@@ -335,27 +285,27 @@ const MonthlySummary = () => {
         </section>
 
         {loading ? (
-          <div className="rounded-3xl border border-slate-100 bg-white px-6 py-16 text-center font-semibold text-slate-400 shadow-sm">
+          <div className="rounded-3xl border border-slate-100 bg-white px-6 py-16 text-center font-semibold text-slate-600 shadow-sm">
             Loading monthly summary...
           </div>
-        ) : (
+        ) : error ? null : (
           <>
             <section className="mb-8 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-5">
-              <SummaryCard label="Income" value={formatCurrency(summary.incomeTotal)} tone="text-emerald-600" />
-              <SummaryCard label="Expenses" value={formatCurrency(summary.expenseTotal)} tone="text-rose-600" />
+              <SummaryCard label="Income" value={summary.hasData ? formatCurrency(summary.incomeTotal) : "—"} tone="text-emerald-900" />
+              <SummaryCard label="Expenses" value={summary.hasData ? formatCurrency(summary.expenseTotal) : "—"} tone="text-rose-900" />
               <SummaryCard
-                label="Net"
-                value={formatCurrency(summary.net)}
-                tone={summary.net < 0 ? "text-rose-600" : "text-slate-900"}
+                label="Net cash flow"
+                value={summary.hasData ? formatCurrency(summary.net) : "—"}
+                tone={summary.net < 0 ? "text-rose-900" : "text-slate-900"}
               />
               <SummaryCard
-                label="Monthly Control"
-                value={budgetStatusLabels[budgetSummary?.status] || "No budget"}
+                label="Current monthly control"
+                value={budgetStatusLabels[budgetSummary?.status] || "Unavailable"}
                 badgeTone={getStatusTone(budgetSummary?.status)}
               />
               <SummaryCard
-                label="Debt Pressure"
-                value={formatCurrency(debtSummary?.monthlyDebtPressure)}
+                label="Current debt pressure"
+                value={debtSummary?.monthlyDebtPressure == null ? "Unavailable" : formatCurrency(debtSummary.monthlyDebtPressure)}
                 tone="text-slate-900"
               />
             </section>
@@ -369,7 +319,7 @@ const MonthlySummary = () => {
 
             {summary.insights.length > 0 && (
               <section className="mb-8 rounded-3xl border border-amber-100 bg-amber-50 p-5 shadow-sm md:p-6">
-                <p className="mb-3 text-xs font-black uppercase tracking-widest text-amber-700">
+                <p className="mb-3 text-xs font-black uppercase tracking-widest text-amber-900">
                   Monthly Signals
                 </p>
                 <div className="space-y-2">
@@ -385,14 +335,14 @@ const MonthlySummary = () => {
             {!summary.hasData ? (
               <section className="rounded-3xl border border-dashed border-slate-200 bg-white px-6 py-14 text-center shadow-sm">
                 <h2 className="text-xl font-black text-slate-900">
-                  No data for this month.
+                  No transactions for this month.
                 </h2>
-                <p className="mt-2 text-sm text-slate-500">
+                <p className="mt-2 text-sm text-slate-600">
                   Add income or expenses to see a monthly report for this period.
                 </p>
                 <Link
                   to="/money/transactions#add-transaction"
-                  className="mt-5 inline-flex items-center justify-center rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800"
+                  className="mt-5 inline-flex items-center justify-center rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800 dark:bg-slate-200 dark:text-slate-950 dark:hover:bg-white"
                 >
                   Add Transaction
                 </Link>
@@ -406,14 +356,14 @@ const MonthlySummary = () => {
                     <h2 className="text-xl font-black text-slate-900">
                       Recent Transactions
                     </h2>
-                    <p className="mt-1 text-sm text-slate-500">
+                    <p className="mt-1 text-sm text-slate-600">
                       Latest entries for {summary.periodLabel}.
                     </p>
                   </div>
 
                   <div className="divide-y divide-slate-100">
                     {summary.recentTransactions.length === 0 ? (
-                      <div className="px-6 py-10 text-center text-slate-500">
+                      <div className="px-6 py-10 text-center text-slate-600">
                         No recent transactions for this month.
                       </div>
                     ) : (
@@ -445,19 +395,19 @@ const ImportSourceBreakdown = ({ summary }) => {
   return (
     <section className="mb-8 rounded-3xl border border-slate-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 md:p-6">
       <div className="mb-5">
-        <p className="mb-2 text-xs font-black uppercase tracking-widest text-slate-400 dark:text-slate-500">
+        <p className="mb-2 text-xs font-black uppercase tracking-widest text-slate-600">
           Data Source
         </p>
         <h2 className="text-xl font-black text-slate-900 dark:text-slate-100">
           Import Source
         </h2>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+        <p className="mt-1 text-sm text-slate-600">
           Transaction counts by manual entry, CSV import, and PDF import for this month.
         </p>
       </div>
 
       {totalTransactions === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-sm font-semibold text-slate-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-400">
+        <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-sm font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-400">
           No source data for this period.
         </div>
       ) : (
@@ -477,18 +427,18 @@ const ImportSourceBreakdown = ({ summary }) => {
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+                  <p className="text-xs font-bold uppercase tracking-widest text-slate-600">
                     Income
                   </p>
-                  <p className="mt-1 font-black text-emerald-600 dark:text-emerald-400">
+                  <p className="mt-1 font-black text-emerald-900">
                     {importSourceSummary.income?.[source.key] || 0}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+                  <p className="text-xs font-bold uppercase tracking-widest text-slate-600">
                     Expenses
                   </p>
-                  <p className="mt-1 font-black text-rose-600 dark:text-rose-400">
+                  <p className="mt-1 font-black text-rose-900">
                     {importSourceSummary.expenses?.[source.key] || 0}
                   </p>
                 </div>
@@ -501,97 +451,16 @@ const ImportSourceBreakdown = ({ summary }) => {
   );
 };
 
-const IncomeExpenseComparison = ({ summary }) => (
-  <div className="rounded-3xl border border-slate-100 bg-white p-5 shadow-sm md:p-6 lg:col-span-7">
-    <div className="mb-6">
-      <h2 className="text-xl font-black text-slate-900">
-        Income vs Expenses
-      </h2>
-      <p className="mt-1 text-sm text-slate-500">
-        A quick visual read on how money moved this month.
-      </p>
-    </div>
-
-    <div className="space-y-5">
-      <FlowBar
-        label="Income"
-        amount={summary.incomeTotal}
-        tone="bg-emerald-500"
-        percent={getFlowBarPercent(summary.incomeTotal, summary.maxFlowAmount)}
-      />
-      <FlowBar
-        label="Expenses"
-        amount={summary.expenseTotal}
-        tone="bg-rose-500"
-        percent={getFlowBarPercent(summary.expenseTotal, summary.maxFlowAmount)}
-      />
-    </div>
-  </div>
-);
-
-const FlowBar = ({ label, amount, percent, tone }) => (
-  <div>
-    <div className="mb-2 flex items-center justify-between gap-3 text-sm">
-      <span className="font-bold text-slate-700">{label}</span>
-      <span className="font-black text-slate-900">{formatCurrency(amount)}</span>
-    </div>
-    <div className="h-4 overflow-hidden rounded-full bg-slate-100">
-      <div
-        className={`h-full rounded-full transition-all ${tone}`}
-        style={{ width: `${percent}%` }}
-      />
-    </div>
-  </div>
-);
-
-const NetFlowCard = ({ summary }) => {
-  const positive = summary.net >= 0;
-
-  return (
-    <div
-      className={`rounded-3xl border p-5 shadow-sm md:p-6 lg:col-span-5 ${
-        positive
-          ? "border-emerald-100 bg-emerald-50"
-          : "border-rose-100 bg-rose-50"
-      }`}
-    >
-      <p
-        className={`mb-2 text-xs font-black uppercase tracking-widest ${
-          positive ? "text-emerald-700" : "text-rose-700"
-        }`}
-      >
-        Net Flow
-      </p>
-      <p
-        className={`text-3xl font-black ${
-          positive ? "text-emerald-700" : "text-rose-700"
-        }`}
-      >
-        {formatCurrency(summary.net)}
-      </p>
-      <p
-        className={`mt-4 text-sm font-semibold ${
-          positive ? "text-emerald-900" : "text-rose-900"
-        }`}
-      >
-        {positive
-          ? "You are positive this month."
-          : "You spent more than you earned this month."}
-      </p>
-    </div>
-  );
-};
-
 const CategoryBreakdown = ({ summary }) => (
   <div className="rounded-3xl border border-slate-100 bg-white p-5 shadow-sm md:p-6 lg:col-span-5">
     <h2 className="text-xl font-black text-slate-900">Category Breakdown</h2>
-    <p className="mt-1 text-sm text-slate-500">
+    <p className="mt-1 text-sm text-slate-600">
       Top expense categories in {summary.periodLabel}.
     </p>
 
     <div className="mt-5 space-y-4">
       {summary.topCategories.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">
+        <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-sm text-slate-600">
           No expense categories yet for this month.
         </div>
       ) : (
@@ -601,13 +470,13 @@ const CategoryBreakdown = ({ summary }) => (
               <span className="truncate font-bold text-slate-800">
                 {category.category}
               </span>
-              <span className="shrink-0 font-black text-rose-600">
+              <span className="shrink-0 font-black text-rose-900">
                 {formatCurrency(category.amount)}
               </span>
             </div>
             <div className="h-3 overflow-hidden rounded-full bg-slate-100">
               <div
-                className="h-full rounded-full bg-rose-400"
+                className="h-full rounded-full bg-rose-600"
                 style={{
                   width: `${getFlowBarPercent(
                     category.amount,
@@ -625,7 +494,7 @@ const CategoryBreakdown = ({ summary }) => (
 
 const SummaryCard = ({ label, value, tone = "text-slate-900", badgeTone }) => (
   <div className="rounded-3xl border border-slate-100 bg-white p-5 shadow-sm md:p-6">
-    <p className="mb-2 text-xs font-black uppercase tracking-widest text-slate-400">
+    <p className="mb-2 text-xs font-black uppercase tracking-widest text-slate-600">
       {label}
     </p>
     {badgeTone ? (
@@ -650,13 +519,13 @@ const TransactionRow = ({ transaction }) => {
           <p className="truncate font-bold text-slate-900">
             {transaction.title}
           </p>
-          <p className="text-xs font-black uppercase tracking-widest text-slate-400">
+          <p className="text-xs font-black uppercase tracking-widest text-slate-600">
             {transaction.subLabel} | {date ? date.toLocaleDateString() : "No date"}
           </p>
         </div>
         <p
           className={`text-lg font-black ${
-            transaction.isIncome ? "text-emerald-600" : "text-rose-600"
+            transaction.isIncome ? "text-emerald-900" : "text-rose-900"
           }`}
         >
           {transaction.isIncome ? "+" : "-"}

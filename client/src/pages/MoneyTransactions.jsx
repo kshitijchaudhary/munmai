@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { TransactionSummary } from "../components/CashFlowCards";
 import AddTransaction from "../components/AddTransaction";
 import Modal from "../components/Modal";
+import { formatCurrency, loadPersonalTransactions, summarizeMonth } from "../utils/monthlyCashFlow";
 import Sidebar from "../components/Sidebar";
 import api from "../api/axios";
 
@@ -55,8 +57,6 @@ const normalizeTransaction = (item, type) => {
   };
 };
 
-const formatCurrency = (value) => `$${Number(value || 0).toLocaleString()}`;
-
 const MoneyTransactions = () => {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -65,7 +65,7 @@ const MoneyTransactions = () => {
     : "all";
 
   const [data, setData] = useState({ income: [], expenses: [] });
-  const [loading, setLoading] = useState(true);
+  const [loadState, setLoadState] = useState("loading");
   const [statusMessage, setStatusMessage] = useState(null);
   const [deletingId, setDeletingId] = useState("");
   const [editingTransaction, setEditingTransaction] = useState(null);
@@ -80,34 +80,25 @@ const MoneyTransactions = () => {
     return Array.from({ length: 8 }, (_, index) => current - index);
   }, []);
 
+  const pending = useRef(null);
   const fetchTransactions = useCallback(async () => {
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
+    setLoadState("loading");
     try {
-      setLoading(true);
-
-      const [incomeResult, expenseResult] = await Promise.allSettled([
-        api.get("/income"),
-        api.get("/expenses"),
-      ]);
-
-      if (incomeResult.status === "fulfilled" && expenseResult.status === "fulfilled") {
-        setData({
-          income: incomeResult.value.data || [],
-          expenses: expenseResult.value.data || [],
-        });
-      } else {
-        setData({ income: [], expenses: [] });
-        setStatusMessage({
-          type: "error",
-          message: "Failed to load transactions.",
-        });
-      }
-    } finally {
-      setLoading(false);
+      const next = await loadPersonalTransactions(api, request.signal);
+      if (request.signal.aborted) return;
+      setData(next);
+      setLoadState("ready");
+    } catch {
+      if (!request.signal.aborted) setLoadState("error");
     }
   }, []);
 
   useEffect(() => {
     fetchTransactions();
+    return () => pending.current?.abort();
   }, [fetchTransactions]);
 
   useEffect(() => {
@@ -136,17 +127,10 @@ const MoneyTransactions = () => {
     const normalizedExpenses = data.expenses.map((item) =>
       normalizeTransaction(item, "expense")
     );
-    const allTransactions = [...normalizedIncome, ...normalizedExpenses].sort(
+    const cashFlow = summarizeMonth(normalizedIncome, normalizedExpenses, selectedMonth, selectedYear);
+    const periodTransactions = [...cashFlow.periodIncome, ...cashFlow.periodExpenses].sort(
       (a, b) => new Date(b.date) - new Date(a.date)
     );
-
-    const periodTransactions = allTransactions.filter((item) => {
-      const itemDate = new Date(item.date);
-      return (
-        itemDate.getMonth() === selectedMonth &&
-        itemDate.getFullYear() === selectedYear
-      );
-    });
 
     let filteredTransactions = periodTransactions;
 
@@ -164,29 +148,8 @@ const MoneyTransactions = () => {
       );
     }
 
-    const incomeTotal = periodTransactions
-      .filter((item) => item.isIncome)
-      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
-    const expenseTotal = periodTransactions
-      .filter((item) => !item.isIncome)
-      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
-    const periodLabel = new Date(selectedYear, selectedMonth, 1).toLocaleString(
-      "default",
-      { month: "long", year: "numeric" }
-    );
-
-    return {
-      allTransactions,
-      periodTransactions,
-      filteredTransactions,
-      incomeTotal,
-      expenseTotal,
-      balance: incomeTotal - expenseTotal,
-      periodLabel,
-    };
+    return { ...cashFlow, filteredTransactions };
   }, [data, filter, searchTerm, selectedMonth, selectedYear]);
-
-  const hasAnyTransactions = stats.allTransactions.length > 0;
 
   const setTypeFilter = (nextFilter) => {
     setFilter(nextFilter);
@@ -258,7 +221,7 @@ const MoneyTransactions = () => {
             <h1 className="text-3xl font-black text-slate-900 md:text-4xl">
               Transactions
             </h1>
-            <p className="text-slate-500">
+            <p className="text-slate-600">
               Search and manage daily income and expenses.
             </p>
           </div>
@@ -269,7 +232,7 @@ const MoneyTransactions = () => {
               setEditingTransaction(null);
               setTransactionModalOpen(true);
             }}
-            className="inline-flex w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800 sm:w-auto"
+            className="inline-flex w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800 dark:bg-slate-200 dark:text-slate-950 dark:hover:bg-white sm:w-auto"
           >
             + Add Transaction
           </button>
@@ -279,19 +242,15 @@ const MoneyTransactions = () => {
           <div
             className={`mb-6 rounded-2xl border px-4 py-3 text-sm font-medium ${
               statusMessage.type === "success"
-                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                : "border-rose-200 bg-rose-50 text-rose-800"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                : "border-rose-200 bg-rose-50 text-rose-900"
             }`}
           >
             {statusMessage.message}
           </div>
         )}
 
-        <section className="mb-8 grid grid-cols-1 gap-5 md:grid-cols-3">
-          <SummaryCard label={`${stats.periodLabel} Income`} value={formatCurrency(stats.incomeTotal)} tone="text-emerald-600" />
-          <SummaryCard label={`${stats.periodLabel} Expense`} value={formatCurrency(stats.expenseTotal)} tone="text-rose-600" />
-          <SummaryCard label={`${stats.periodLabel} Balance`} value={formatCurrency(stats.balance)} tone={stats.balance >= 0 ? "text-slate-900" : "text-rose-600"} />
-        </section>
+        <TransactionSummary stats={stats} loadState={loadState} onRetry={fetchTransactions} />
 
         <div className="space-y-8">
           <section
@@ -302,11 +261,12 @@ const MoneyTransactions = () => {
               <div className="mb-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-lg font-bold text-slate-900">Transaction List</h2>
-                  <p className="text-sm text-slate-500">{stats.periodLabel}</p>
+                  <p className="text-sm text-slate-600">{stats.periodLabel}</p>
                 </div>
 
                 <button
                   type="button"
+                  disabled={loadState === "loading"}
                   onClick={fetchTransactions}
                   className="text-sm font-bold text-indigo-600 hover:underline"
                 >
@@ -320,13 +280,13 @@ const MoneyTransactions = () => {
                   placeholder="Search source, vendor, category, notes, amount..."
                   value={searchTerm}
                   onChange={(event) => setSearchTerm(event.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full rounded-xl border border-slate-500 dark:border-slate-400 px-4 py-2.5 text-sm placeholder:text-slate-600 dark:placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-indigo-500"
                 />
 
                 <select
                   value={selectedMonth}
                   onChange={(event) => setSelectedMonth(Number(event.target.value))}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700"
+                  className="w-full rounded-xl border border-slate-500 dark:border-slate-400 px-3 py-2 text-sm font-semibold text-slate-700"
                 >
                   {MONTH_OPTIONS.map((month) => (
                     <option key={month.value} value={month.value}>
@@ -338,7 +298,7 @@ const MoneyTransactions = () => {
                 <select
                   value={selectedYear}
                   onChange={(event) => setSelectedYear(Number(event.target.value))}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700"
+                  className="w-full rounded-xl border border-slate-500 dark:border-slate-400 px-3 py-2 text-sm font-semibold text-slate-700"
                 >
                   {yearOptions.map((year) => (
                     <option key={year} value={year}>
@@ -353,10 +313,11 @@ const MoneyTransactions = () => {
                   <button
                     key={type}
                     type="button"
+                    aria-pressed={filter === type}
                     onClick={() => setTypeFilter(type)}
-                    className={`rounded-xl px-4 py-2 text-sm font-bold capitalize transition ${
+                    className={`rounded-xl px-4 py-2 text-sm font-bold capitalize ${
                       filter === type
-                        ? "bg-slate-900 text-white"
+                        ? "bg-slate-900 text-white underline underline-offset-4 dark:bg-slate-200 dark:text-slate-950"
                         : "text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
                     }`}
                   >
@@ -367,21 +328,25 @@ const MoneyTransactions = () => {
             </div>
 
             <div className="divide-y divide-slate-50">
-              {loading ? (
-                <div className="p-10 text-center font-medium text-slate-400">
+              {loadState === "loading" ? (
+                <div className="p-10 text-center font-medium text-slate-600">
                   Loading transactions...
                 </div>
-              ) : !hasAnyTransactions ? (
+              ) : loadState === "error" ? (
+                <div className="p-10 text-center text-slate-600">
+                  Transaction list unavailable. Refresh to try again.
+                </div>
+              ) : !stats.hasData ? (
                 <div className="p-10 text-center">
                   <p className="font-semibold text-slate-700">
-                    No transactions yet.
+                    No transactions for {stats.periodLabel}.
                   </p>
-                  <p className="mt-2 text-sm text-slate-500">
-                    Add your first income or expense to start tracking.
+                  <p className="mt-2 text-sm text-slate-600">
+                    Choose another month or add an income or expense.
                   </p>
                 </div>
               ) : stats.filteredTransactions.length === 0 ? (
-                <div className="p-10 text-center text-slate-500">
+                <div className="p-10 text-center text-slate-600">
                   No transactions match this view.
                 </div>
               ) : (
@@ -406,14 +371,14 @@ const MoneyTransactions = () => {
                   <h2 className="text-lg font-black text-slate-900 dark:text-slate-100">
                     Import statements
                   </h2>
-                  <p className="mt-1 max-w-2xl text-sm text-slate-500 dark:text-slate-400">
+                  <p className="mt-1 max-w-2xl text-sm text-slate-600">
                     Upload CSV or PDF statements from the Import Statements page,
                     review rows, and add selected records to Munmai.
                   </p>
                 </div>
                 <Link
                   to="/imports"
-                  className="inline-flex w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white sm:w-auto"
+                  className="inline-flex w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800 dark:bg-slate-200 dark:text-slate-950 dark:hover:bg-white sm:w-auto"
                 >
                   Go to Import Statements
                 </Link>
@@ -439,15 +404,6 @@ const MoneyTransactions = () => {
     </div>
   );
 };
-
-const SummaryCard = ({ label, value, tone }) => (
-  <div className="rounded-3xl border border-slate-100 bg-white p-6 shadow-sm">
-    <p className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-400">
-      {label}
-    </p>
-    <p className={`break-words text-2xl font-black sm:text-3xl ${tone}`}>{value}</p>
-  </div>
-);
 
 const TransactionRow = ({ item, onDelete, onEdit, deleting, onStatusMessage }) => {
   const [openingReceipt, setOpeningReceipt] = useState(false);
@@ -482,8 +438,8 @@ const TransactionRow = ({ item, onDelete, onEdit, deleting, onStatusMessage }) =
           <div
             className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-black ${
               item.isIncome
-                ? "bg-emerald-50 text-emerald-700"
-                : "bg-rose-50 text-rose-700"
+                ? "bg-emerald-50 text-emerald-900"
+                : "bg-rose-50 text-rose-900"
             }`}
           >
             {item.isIncome ? "IN" : "OUT"}
@@ -491,11 +447,11 @@ const TransactionRow = ({ item, onDelete, onEdit, deleting, onStatusMessage }) =
 
           <div className="min-w-0">
             <p className="truncate font-bold text-slate-800">{item.displayTitle}</p>
-            <p className="break-words text-[10px] font-black uppercase tracking-widest text-slate-400">
+            <p className="break-words text-[10px] font-black uppercase tracking-widest text-slate-600">
               {item.displaySubLabel} | {new Date(item.date).toLocaleDateString()}
             </p>
             {item.displaySubtitle && (
-              <p className="mt-1 break-words text-sm text-slate-500">
+              <p className="mt-1 break-words text-sm text-slate-600">
                 {item.displaySubtitle}
               </p>
             )}
@@ -504,7 +460,7 @@ const TransactionRow = ({ item, onDelete, onEdit, deleting, onStatusMessage }) =
                 type="button"
                 onClick={handleViewReceipt}
                 disabled={openingReceipt}
-                className="mt-2 text-xs font-semibold text-indigo-600 hover:underline disabled:text-slate-400"
+                className="mt-2 text-xs font-semibold text-indigo-600 hover:underline disabled:text-slate-600"
               >
                 {openingReceipt ? "Opening..." : "Open receipt"}
               </button>
@@ -516,7 +472,7 @@ const TransactionRow = ({ item, onDelete, onEdit, deleting, onStatusMessage }) =
           <p
             className={`text-lg font-black ${
               item.isIncome
-                ? "text-emerald-600 dark:text-emerald-400"
+                ? "text-emerald-900"
                 : "text-slate-900 dark:text-slate-100"
             }`}
           >
@@ -533,7 +489,7 @@ const TransactionRow = ({ item, onDelete, onEdit, deleting, onStatusMessage }) =
             type="button"
             onClick={() => onDelete(item)}
             disabled={deleting}
-            className="text-sm font-semibold text-rose-600 hover:underline disabled:text-slate-400"
+            className="text-sm font-semibold text-rose-900 hover:underline disabled:text-slate-600"
           >
             {deleting ? "Deleting..." : "Delete"}
           </button>
