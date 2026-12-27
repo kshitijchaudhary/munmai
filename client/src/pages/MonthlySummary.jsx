@@ -55,9 +55,9 @@ const getItemDate = (item) => {
 };
 
 const getStatusTone = (status) => {
-  if (status === "safe") return "bg-emerald-50 text-emerald-700";
-  if (status === "warning") return "bg-amber-50 text-amber-700";
-  if (status === "over") return "bg-rose-50 text-rose-700";
+  if (status === "safe") return "bg-emerald-50 text-emerald-900";
+  if (status === "warning") return "bg-amber-50 text-amber-900";
+  if (status === "over") return "bg-rose-50 text-rose-900";
   return "bg-slate-100 text-slate-600";
 };
 
@@ -221,14 +221,14 @@ const MonthlySummary = () => {
           <h1 className="text-3xl font-black text-slate-900 md:text-4xl">
             Monthly Summary
           </h1>
-          <p className="mt-2 max-w-3xl text-slate-500">
+          <p className="mt-2 max-w-3xl text-slate-600">
             Review monthly income, expenses, net cash flow, budget pace, and debt
             pressure.
           </p>
         </header>
 
         {error && (
-          <div className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">
+          <div className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900">
             {error}
           </div>
         )}
@@ -236,13 +236,13 @@ const MonthlySummary = () => {
         <section className="mb-8 rounded-3xl border border-slate-100 bg-white p-5 shadow-sm md:p-6">
           <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div>
-              <p className="mb-2 text-xs font-black uppercase tracking-widest text-slate-400">
+              <p className="mb-2 text-xs font-black uppercase tracking-widest text-slate-600">
                 Active Period
               </p>
               <h2 className="text-2xl font-black text-slate-900">
                 {summary.periodLabel}
               </h2>
-              <p className="text-sm text-slate-500">
+              <p className="text-sm text-slate-600">
                 Select a month to review personal money movement.
               </p>
             </div>
@@ -251,7 +251,7 @@ const MonthlySummary = () => {
               <select
                 value={selectedMonth}
                 onChange={(event) => setSelectedMonth(Number(event.target.value))}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700"
+                className="rounded-xl border border-slate-500 dark:border-slate-400 px-3 py-2 text-sm font-semibold text-slate-700"
               >
                 {MONTH_OPTIONS.map((month) => (
                   <option key={month.value} value={month.value}>
@@ -263,7 +263,7 @@ const MonthlySummary = () => {
               <select
                 value={selectedYear}
                 onChange={(event) => setSelectedYear(Number(event.target.value))}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700"
+                className="rounded-xl border border-slate-500 dark:border-slate-400 px-3 py-2 text-sm font-semibold text-slate-700"
               >
                 {yearOptions.map((year) => (
                   <option key={year} value={year}>
@@ -276,7 +276,7 @@ const MonthlySummary = () => {
                 type="button"
                 disabled={loading}
                 onClick={fetchSummaryData}
-                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-800"
+                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-800 dark:bg-slate-200 dark:text-slate-950 dark:hover:bg-white"
               >
                 Refresh
               </button>
@@ -285,18 +285,18 @@ const MonthlySummary = () => {
         </section>
 
         {loading ? (
-          <div className="rounded-3xl border border-slate-100 bg-white px-6 py-16 text-center font-semibold text-slate-400 shadow-sm">
+          <div className="rounded-3xl border border-slate-100 bg-white px-6 py-16 text-center font-semibold text-slate-600 shadow-sm">
             Loading monthly summary...
           </div>
         ) : error ? null : (
           <>
             <section className="mb-8 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-5">
-              <SummaryCard label="Income" value={summary.hasData ? formatCurrency(summary.incomeTotal) : "—"} tone="text-emerald-600" />
-              <SummaryCard label="Expenses" value={summary.hasData ? formatCurrency(summary.expenseTotal) : "—"} tone="text-rose-600" />
+              <SummaryCard label="Income" value={summary.hasData ? formatCurrency(summary.incomeTotal) : "—"} tone="text-emerald-900" />
+              <SummaryCard label="Expenses" value={summary.hasData ? formatCurrency(summary.expenseTotal) : "—"} tone="text-rose-900" />
               <SummaryCard
                 label="Net cash flow"
                 value={summary.hasData ? formatCurrency(summary.net) : "—"}
-                tone={summary.net < 0 ? "text-rose-600" : "text-slate-900"}
+                tone={summary.net < 0 ? "text-rose-900" : "text-slate-900"}
               />
               <SummaryCard
                 label="Current monthly control"
@@ -319,7 +319,7 @@ const MonthlySummary = () => {
 
             {summary.insights.length > 0 && (
               <section className="mb-8 rounded-3xl border border-amber-100 bg-amber-50 p-5 shadow-sm md:p-6">
-                <p className="mb-3 text-xs font-black uppercase tracking-widest text-amber-700">
+                <p className="mb-3 text-xs font-black uppercase tracking-widest text-amber-900">
                   Monthly Signals
                 </p>
                 <div className="space-y-2">
@@ -337,12 +337,12 @@ const MonthlySummary = () => {
                 <h2 className="text-xl font-black text-slate-900">
                   No transactions for this month.
                 </h2>
-                <p className="mt-2 text-sm text-slate-500">
+                <p className="mt-2 text-sm text-slate-600">
                   Add income or expenses to see a monthly report for this period.
                 </p>
                 <Link
                   to="/money/transactions#add-transaction"
-                  className="mt-5 inline-flex items-center justify-center rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800"
+                  className="mt-5 inline-flex items-center justify-center rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800 dark:bg-slate-200 dark:text-slate-950 dark:hover:bg-white"
                 >
                   Add Transaction
                 </Link>
@@ -356,14 +356,14 @@ const MonthlySummary = () => {
                     <h2 className="text-xl font-black text-slate-900">
                       Recent Transactions
                     </h2>
-                    <p className="mt-1 text-sm text-slate-500">
+                    <p className="mt-1 text-sm text-slate-600">
                       Latest entries for {summary.periodLabel}.
                     </p>
                   </div>
 
                   <div className="divide-y divide-slate-100">
                     {summary.recentTransactions.length === 0 ? (
-                      <div className="px-6 py-10 text-center text-slate-500">
+                      <div className="px-6 py-10 text-center text-slate-600">
                         No recent transactions for this month.
                       </div>
                     ) : (
@@ -395,19 +395,19 @@ const ImportSourceBreakdown = ({ summary }) => {
   return (
     <section className="mb-8 rounded-3xl border border-slate-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 md:p-6">
       <div className="mb-5">
-        <p className="mb-2 text-xs font-black uppercase tracking-widest text-slate-400 dark:text-slate-500">
+        <p className="mb-2 text-xs font-black uppercase tracking-widest text-slate-600">
           Data Source
         </p>
         <h2 className="text-xl font-black text-slate-900 dark:text-slate-100">
           Import Source
         </h2>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+        <p className="mt-1 text-sm text-slate-600">
           Transaction counts by manual entry, CSV import, and PDF import for this month.
         </p>
       </div>
 
       {totalTransactions === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-sm font-semibold text-slate-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-400">
+        <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-sm font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-400">
           No source data for this period.
         </div>
       ) : (
@@ -427,18 +427,18 @@ const ImportSourceBreakdown = ({ summary }) => {
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+                  <p className="text-xs font-bold uppercase tracking-widest text-slate-600">
                     Income
                   </p>
-                  <p className="mt-1 font-black text-emerald-600 dark:text-emerald-400">
+                  <p className="mt-1 font-black text-emerald-900">
                     {importSourceSummary.income?.[source.key] || 0}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+                  <p className="text-xs font-bold uppercase tracking-widest text-slate-600">
                     Expenses
                   </p>
-                  <p className="mt-1 font-black text-rose-600 dark:text-rose-400">
+                  <p className="mt-1 font-black text-rose-900">
                     {importSourceSummary.expenses?.[source.key] || 0}
                   </p>
                 </div>
@@ -454,13 +454,13 @@ const ImportSourceBreakdown = ({ summary }) => {
 const CategoryBreakdown = ({ summary }) => (
   <div className="rounded-3xl border border-slate-100 bg-white p-5 shadow-sm md:p-6 lg:col-span-5">
     <h2 className="text-xl font-black text-slate-900">Category Breakdown</h2>
-    <p className="mt-1 text-sm text-slate-500">
+    <p className="mt-1 text-sm text-slate-600">
       Top expense categories in {summary.periodLabel}.
     </p>
 
     <div className="mt-5 space-y-4">
       {summary.topCategories.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">
+        <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-sm text-slate-600">
           No expense categories yet for this month.
         </div>
       ) : (
@@ -470,13 +470,13 @@ const CategoryBreakdown = ({ summary }) => (
               <span className="truncate font-bold text-slate-800">
                 {category.category}
               </span>
-              <span className="shrink-0 font-black text-rose-600">
+              <span className="shrink-0 font-black text-rose-900">
                 {formatCurrency(category.amount)}
               </span>
             </div>
             <div className="h-3 overflow-hidden rounded-full bg-slate-100">
               <div
-                className="h-full rounded-full bg-rose-400"
+                className="h-full rounded-full bg-rose-600"
                 style={{
                   width: `${getFlowBarPercent(
                     category.amount,
@@ -494,7 +494,7 @@ const CategoryBreakdown = ({ summary }) => (
 
 const SummaryCard = ({ label, value, tone = "text-slate-900", badgeTone }) => (
   <div className="rounded-3xl border border-slate-100 bg-white p-5 shadow-sm md:p-6">
-    <p className="mb-2 text-xs font-black uppercase tracking-widest text-slate-400">
+    <p className="mb-2 text-xs font-black uppercase tracking-widest text-slate-600">
       {label}
     </p>
     {badgeTone ? (
@@ -519,13 +519,13 @@ const TransactionRow = ({ transaction }) => {
           <p className="truncate font-bold text-slate-900">
             {transaction.title}
           </p>
-          <p className="text-xs font-black uppercase tracking-widest text-slate-400">
+          <p className="text-xs font-black uppercase tracking-widest text-slate-600">
             {transaction.subLabel} | {date ? date.toLocaleDateString() : "No date"}
           </p>
         </div>
         <p
           className={`text-lg font-black ${
-            transaction.isIncome ? "text-emerald-600" : "text-rose-600"
+            transaction.isIncome ? "text-emerald-900" : "text-rose-900"
           }`}
         >
           {transaction.isIncome ? "+" : "-"}
