@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import api from "../api/axios";
 import { getBudgetSummary } from "../api/budget";
 import { getLiabilitySummary } from "../api/liabilities";
+import { IncomeExpenseComparison, NetFlowCard } from "../components/CashFlowCards";
+import { formatCurrency, getFlowBarPercent, loadPersonalTransactions, summarizeMonth } from "../utils/monthlyCashFlow";
 import Sidebar from "../components/Sidebar";
 
 const CURRENT_MONTH = new Date().getMonth();
@@ -36,12 +38,6 @@ const importSourceOptions = [
   { key: "pdf", label: "PDF" },
 ];
 
-const formatCurrency = (value) =>
-  new Intl.NumberFormat("en-CA", {
-    style: "currency",
-    currency: "CAD",
-  }).format(Number(value || 0));
-
 const normalizeTransaction = (item, type) => ({
   ...item,
   transactionType: type,
@@ -63,11 +59,6 @@ const getStatusTone = (status) => {
   if (status === "warning") return "bg-amber-50 text-amber-700";
   if (status === "over") return "bg-rose-50 text-rose-700";
   return "bg-slate-100 text-slate-600";
-};
-
-const getFlowBarPercent = (value, maxValue) => {
-  if (!maxValue) return 0;
-  return Math.max(4, Math.round((Number(value || 0) / maxValue) * 100));
 };
 
 const createEmptyImportSourceSummary = () => ({
@@ -126,51 +117,40 @@ const MonthlySummary = () => {
     return Array.from({ length: 8 }, (_, index) => current - index);
   }, []);
 
+  const pending = useRef(null);
   const fetchSummaryData = useCallback(async () => {
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
     try {
       setLoading(true);
       setError("");
 
-      const [incomeResult, expenseResult, budgetResult, debtResult] =
-        await Promise.allSettled([
-          api.get("/income"),
-          api.get("/expenses"),
-          getBudgetSummary(),
-          getLiabilitySummary(),
-        ]);
+      const [transactions, budgetResult, debtResult] = await Promise.allSettled([
+        loadPersonalTransactions(api, request.signal),
+        getBudgetSummary(),
+        getLiabilitySummary(),
+      ]);
 
-      if (incomeResult.status === "fulfilled") {
-        setIncome(Array.isArray(incomeResult.value.data) ? incomeResult.value.data : []);
-      } else {
-        setIncome([]);
+      if (request.signal.aborted) return;
+      if (transactions.status === "rejected") {
+        setError("Failed to load monthly transaction data. Refresh to try again.");
+        return;
       }
-
-      if (expenseResult.status === "fulfilled") {
-        setExpenses(
-          Array.isArray(expenseResult.value.data) ? expenseResult.value.data : []
-        );
-      } else {
-        setExpenses([]);
-      }
-
+      setIncome(transactions.value.income);
+      setExpenses(transactions.value.expenses);
       setBudgetSummary(
         budgetResult.status === "fulfilled" ? budgetResult.value : null
       );
       setDebtSummary(debtResult.status === "fulfilled" ? debtResult.value : null);
-
-      if (
-        incomeResult.status === "rejected" ||
-        expenseResult.status === "rejected"
-      ) {
-        setError("Failed to load monthly transaction data.");
-      }
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     fetchSummaryData();
+    return () => pending.current?.abort();
   }, [fetchSummaryData]);
 
   const summary = useMemo(() => {
@@ -179,31 +159,8 @@ const MonthlySummary = () => {
       normalizeTransaction(item, "expense")
     );
 
-    const periodIncome = normalizedIncome.filter((item) => {
-      const date = getItemDate(item);
-      return (
-        date &&
-        date.getMonth() === selectedMonth &&
-        date.getFullYear() === selectedYear
-      );
-    });
-    const periodExpenses = normalizedExpenses.filter((item) => {
-      const date = getItemDate(item);
-      return (
-        date &&
-        date.getMonth() === selectedMonth &&
-        date.getFullYear() === selectedYear
-      );
-    });
-
-    const incomeTotal = periodIncome.reduce(
-      (sum, item) => sum + Number(item.amount || 0),
-      0
-    );
-    const expenseTotal = periodExpenses.reduce(
-      (sum, item) => sum + Number(item.amount || 0),
-      0
-    );
+    const cashFlow = summarizeMonth(normalizedIncome, normalizedExpenses, selectedMonth, selectedYear);
+    const { periodIncome, periodExpenses } = cashFlow;
 
     const categoryTotals = periodExpenses.reduce((accumulator, expense) => {
       const category = expense.category || "Other";
@@ -224,42 +181,34 @@ const MonthlySummary = () => {
       incomeItems: periodIncome,
       expenseItems: periodExpenses,
     });
-    const maxFlowAmount = Math.max(incomeTotal, expenseTotal, 1);
     const maxCategoryAmount = Math.max(
       ...topCategories.map((category) => Number(category.amount || 0)),
-      1
+      0
     );
     const insights = [];
 
-    if (expenseTotal > incomeTotal) {
+    if (cashFlow.net < 0) {
       insights.push("Your expenses are higher than income for this month.");
     }
 
-    if (["warning", "over"].includes(budgetSummary?.status)) {
+    const currentMonth = selectedMonth === CURRENT_MONTH && selectedYear === CURRENT_YEAR;
+    if (currentMonth && ["warning", "over"].includes(budgetSummary?.status)) {
       insights.push(
         "Monthly Control shows you are close to or over your spending limit."
       );
     }
 
-    if (Number(debtSummary?.monthlyDebtPressure || 0) > 0) {
+    if (currentMonth && Number(debtSummary?.monthlyDebtPressure || 0) > 0) {
       insights.push("Debt payments are adding pressure this month.");
     }
 
     return {
-      incomeTotal,
-      expenseTotal,
-      net: incomeTotal - expenseTotal,
-      maxFlowAmount,
+      ...cashFlow,
       maxCategoryAmount,
       insights,
       topCategories,
       recentTransactions,
       importSourceSummary,
-      hasData: periodIncome.length > 0 || periodExpenses.length > 0,
-      periodLabel: new Date(selectedYear, selectedMonth, 1).toLocaleString(
-        "default",
-        { month: "long", year: "numeric" }
-      ),
     };
   }, [budgetSummary?.status, debtSummary?.monthlyDebtPressure, income, expenses, selectedMonth, selectedYear]);
 
@@ -273,7 +222,7 @@ const MonthlySummary = () => {
             Monthly Summary
           </h1>
           <p className="mt-2 max-w-3xl text-slate-500">
-            Review monthly income, expenses, balance, budget pace, and debt
+            Review monthly income, expenses, net cash flow, budget pace, and debt
             pressure.
           </p>
         </header>
@@ -325,6 +274,7 @@ const MonthlySummary = () => {
 
               <button
                 type="button"
+                disabled={loading}
                 onClick={fetchSummaryData}
                 className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-800"
               >
@@ -338,24 +288,24 @@ const MonthlySummary = () => {
           <div className="rounded-3xl border border-slate-100 bg-white px-6 py-16 text-center font-semibold text-slate-400 shadow-sm">
             Loading monthly summary...
           </div>
-        ) : (
+        ) : error ? null : (
           <>
             <section className="mb-8 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-5">
-              <SummaryCard label="Income" value={formatCurrency(summary.incomeTotal)} tone="text-emerald-600" />
-              <SummaryCard label="Expenses" value={formatCurrency(summary.expenseTotal)} tone="text-rose-600" />
+              <SummaryCard label="Income" value={summary.hasData ? formatCurrency(summary.incomeTotal) : "—"} tone="text-emerald-600" />
+              <SummaryCard label="Expenses" value={summary.hasData ? formatCurrency(summary.expenseTotal) : "—"} tone="text-rose-600" />
               <SummaryCard
-                label="Net"
-                value={formatCurrency(summary.net)}
+                label="Net cash flow"
+                value={summary.hasData ? formatCurrency(summary.net) : "—"}
                 tone={summary.net < 0 ? "text-rose-600" : "text-slate-900"}
               />
               <SummaryCard
-                label="Monthly Control"
-                value={budgetStatusLabels[budgetSummary?.status] || "No budget"}
+                label="Current monthly control"
+                value={budgetStatusLabels[budgetSummary?.status] || "Unavailable"}
                 badgeTone={getStatusTone(budgetSummary?.status)}
               />
               <SummaryCard
-                label="Debt Pressure"
-                value={formatCurrency(debtSummary?.monthlyDebtPressure)}
+                label="Current debt pressure"
+                value={debtSummary?.monthlyDebtPressure == null ? "Unavailable" : formatCurrency(debtSummary.monthlyDebtPressure)}
                 tone="text-slate-900"
               />
             </section>
@@ -385,7 +335,7 @@ const MonthlySummary = () => {
             {!summary.hasData ? (
               <section className="rounded-3xl border border-dashed border-slate-200 bg-white px-6 py-14 text-center shadow-sm">
                 <h2 className="text-xl font-black text-slate-900">
-                  No data for this month.
+                  No transactions for this month.
                 </h2>
                 <p className="mt-2 text-sm text-slate-500">
                   Add income or expenses to see a monthly report for this period.
@@ -498,87 +448,6 @@ const ImportSourceBreakdown = ({ summary }) => {
         </div>
       )}
     </section>
-  );
-};
-
-const IncomeExpenseComparison = ({ summary }) => (
-  <div className="rounded-3xl border border-slate-100 bg-white p-5 shadow-sm md:p-6 lg:col-span-7">
-    <div className="mb-6">
-      <h2 className="text-xl font-black text-slate-900">
-        Income vs Expenses
-      </h2>
-      <p className="mt-1 text-sm text-slate-500">
-        A quick visual read on how money moved this month.
-      </p>
-    </div>
-
-    <div className="space-y-5">
-      <FlowBar
-        label="Income"
-        amount={summary.incomeTotal}
-        tone="bg-emerald-500"
-        percent={getFlowBarPercent(summary.incomeTotal, summary.maxFlowAmount)}
-      />
-      <FlowBar
-        label="Expenses"
-        amount={summary.expenseTotal}
-        tone="bg-rose-500"
-        percent={getFlowBarPercent(summary.expenseTotal, summary.maxFlowAmount)}
-      />
-    </div>
-  </div>
-);
-
-const FlowBar = ({ label, amount, percent, tone }) => (
-  <div>
-    <div className="mb-2 flex items-center justify-between gap-3 text-sm">
-      <span className="font-bold text-slate-700">{label}</span>
-      <span className="font-black text-slate-900">{formatCurrency(amount)}</span>
-    </div>
-    <div className="h-4 overflow-hidden rounded-full bg-slate-100">
-      <div
-        className={`h-full rounded-full transition-all ${tone}`}
-        style={{ width: `${percent}%` }}
-      />
-    </div>
-  </div>
-);
-
-const NetFlowCard = ({ summary }) => {
-  const positive = summary.net >= 0;
-
-  return (
-    <div
-      className={`rounded-3xl border p-5 shadow-sm md:p-6 lg:col-span-5 ${
-        positive
-          ? "border-emerald-100 bg-emerald-50"
-          : "border-rose-100 bg-rose-50"
-      }`}
-    >
-      <p
-        className={`mb-2 text-xs font-black uppercase tracking-widest ${
-          positive ? "text-emerald-700" : "text-rose-700"
-        }`}
-      >
-        Net Flow
-      </p>
-      <p
-        className={`text-3xl font-black ${
-          positive ? "text-emerald-700" : "text-rose-700"
-        }`}
-      >
-        {formatCurrency(summary.net)}
-      </p>
-      <p
-        className={`mt-4 text-sm font-semibold ${
-          positive ? "text-emerald-900" : "text-rose-900"
-        }`}
-      >
-        {positive
-          ? "You are positive this month."
-          : "You spent more than you earned this month."}
-      </p>
-    </div>
   );
 };
 

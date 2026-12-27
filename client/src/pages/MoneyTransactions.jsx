@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { TransactionSummary } from "../components/CashFlowCards";
 import AddTransaction from "../components/AddTransaction";
 import Modal from "../components/Modal";
+import { loadPersonalTransactions, summarizeMonth } from "../utils/monthlyCashFlow";
 import Sidebar from "../components/Sidebar";
 import api from "../api/axios";
 
@@ -65,7 +67,7 @@ const MoneyTransactions = () => {
     : "all";
 
   const [data, setData] = useState({ income: [], expenses: [] });
-  const [loading, setLoading] = useState(true);
+  const [loadState, setLoadState] = useState("loading");
   const [statusMessage, setStatusMessage] = useState(null);
   const [deletingId, setDeletingId] = useState("");
   const [editingTransaction, setEditingTransaction] = useState(null);
@@ -80,34 +82,25 @@ const MoneyTransactions = () => {
     return Array.from({ length: 8 }, (_, index) => current - index);
   }, []);
 
+  const pending = useRef(null);
   const fetchTransactions = useCallback(async () => {
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
+    setLoadState("loading");
     try {
-      setLoading(true);
-
-      const [incomeResult, expenseResult] = await Promise.allSettled([
-        api.get("/income"),
-        api.get("/expenses"),
-      ]);
-
-      if (incomeResult.status === "fulfilled" && expenseResult.status === "fulfilled") {
-        setData({
-          income: incomeResult.value.data || [],
-          expenses: expenseResult.value.data || [],
-        });
-      } else {
-        setData({ income: [], expenses: [] });
-        setStatusMessage({
-          type: "error",
-          message: "Failed to load transactions.",
-        });
-      }
-    } finally {
-      setLoading(false);
+      const next = await loadPersonalTransactions(api, request.signal);
+      if (request.signal.aborted) return;
+      setData(next);
+      setLoadState("ready");
+    } catch {
+      if (!request.signal.aborted) setLoadState("error");
     }
   }, []);
 
   useEffect(() => {
     fetchTransactions();
+    return () => pending.current?.abort();
   }, [fetchTransactions]);
 
   useEffect(() => {
@@ -136,17 +129,10 @@ const MoneyTransactions = () => {
     const normalizedExpenses = data.expenses.map((item) =>
       normalizeTransaction(item, "expense")
     );
-    const allTransactions = [...normalizedIncome, ...normalizedExpenses].sort(
+    const cashFlow = summarizeMonth(normalizedIncome, normalizedExpenses, selectedMonth, selectedYear);
+    const periodTransactions = [...cashFlow.periodIncome, ...cashFlow.periodExpenses].sort(
       (a, b) => new Date(b.date) - new Date(a.date)
     );
-
-    const periodTransactions = allTransactions.filter((item) => {
-      const itemDate = new Date(item.date);
-      return (
-        itemDate.getMonth() === selectedMonth &&
-        itemDate.getFullYear() === selectedYear
-      );
-    });
 
     let filteredTransactions = periodTransactions;
 
@@ -164,29 +150,8 @@ const MoneyTransactions = () => {
       );
     }
 
-    const incomeTotal = periodTransactions
-      .filter((item) => item.isIncome)
-      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
-    const expenseTotal = periodTransactions
-      .filter((item) => !item.isIncome)
-      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
-    const periodLabel = new Date(selectedYear, selectedMonth, 1).toLocaleString(
-      "default",
-      { month: "long", year: "numeric" }
-    );
-
-    return {
-      allTransactions,
-      periodTransactions,
-      filteredTransactions,
-      incomeTotal,
-      expenseTotal,
-      balance: incomeTotal - expenseTotal,
-      periodLabel,
-    };
+    return { ...cashFlow, filteredTransactions };
   }, [data, filter, searchTerm, selectedMonth, selectedYear]);
-
-  const hasAnyTransactions = stats.allTransactions.length > 0;
 
   const setTypeFilter = (nextFilter) => {
     setFilter(nextFilter);
@@ -287,11 +252,7 @@ const MoneyTransactions = () => {
           </div>
         )}
 
-        <section className="mb-8 grid grid-cols-1 gap-5 md:grid-cols-3">
-          <SummaryCard label={`${stats.periodLabel} Income`} value={formatCurrency(stats.incomeTotal)} tone="text-emerald-600" />
-          <SummaryCard label={`${stats.periodLabel} Expense`} value={formatCurrency(stats.expenseTotal)} tone="text-rose-600" />
-          <SummaryCard label={`${stats.periodLabel} Balance`} value={formatCurrency(stats.balance)} tone={stats.balance >= 0 ? "text-slate-900" : "text-rose-600"} />
-        </section>
+        <TransactionSummary stats={stats} loadState={loadState} onRetry={fetchTransactions} />
 
         <div className="space-y-8">
           <section
@@ -307,6 +268,7 @@ const MoneyTransactions = () => {
 
                 <button
                   type="button"
+                  disabled={loadState === "loading"}
                   onClick={fetchTransactions}
                   className="text-sm font-bold text-indigo-600 hover:underline"
                 >
@@ -367,17 +329,21 @@ const MoneyTransactions = () => {
             </div>
 
             <div className="divide-y divide-slate-50">
-              {loading ? (
+              {loadState === "loading" ? (
                 <div className="p-10 text-center font-medium text-slate-400">
                   Loading transactions...
                 </div>
-              ) : !hasAnyTransactions ? (
+              ) : loadState === "error" ? (
+                <div className="p-10 text-center text-slate-500">
+                  Transaction list unavailable. Refresh to try again.
+                </div>
+              ) : !stats.hasData ? (
                 <div className="p-10 text-center">
                   <p className="font-semibold text-slate-700">
-                    No transactions yet.
+                    No transactions for {stats.periodLabel}.
                   </p>
                   <p className="mt-2 text-sm text-slate-500">
-                    Add your first income or expense to start tracking.
+                    Choose another month or add an income or expense.
                   </p>
                 </div>
               ) : stats.filteredTransactions.length === 0 ? (
@@ -439,15 +405,6 @@ const MoneyTransactions = () => {
     </div>
   );
 };
-
-const SummaryCard = ({ label, value, tone }) => (
-  <div className="rounded-3xl border border-slate-100 bg-white p-6 shadow-sm">
-    <p className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-400">
-      {label}
-    </p>
-    <p className={`break-words text-2xl font-black sm:text-3xl ${tone}`}>{value}</p>
-  </div>
-);
 
 const TransactionRow = ({ item, onDelete, onEdit, deleting, onStatusMessage }) => {
   const [openingReceipt, setOpeningReceipt] = useState(false);
