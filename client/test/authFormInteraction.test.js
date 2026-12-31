@@ -196,8 +196,11 @@ for (const theme of ["light", "dark"]) {
     await identifier.fill(email);
     assert.equal(await page.getByRole("alert").count(), 0);
     await submit(403, { message: "Verify your email." });
+    // Keep the login mock active until the second 403 has rendered.
+    const resend = page.getByRole("button", { name: "Resend verification email" });
+    await resend.waitFor({ state: "visible" });
     pending = createPendingResponse();
-    await page.getByRole("button", { name: "Resend verification email" }).click();
+    await resend.click();
     await page.getByRole("button", { name: "Sending...", disabled: true }).waitFor();
     pending.resolve({ json: { message: "Verification requested." } });
     await page.getByRole("status").waitFor();
