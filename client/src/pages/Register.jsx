@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import api from "../api/axios";
+import AuthField from "../components/AuthField";
 import LegalFooter from "../components/LegalFooter";
 import { trackError, trackEvent } from "../utils/telemetry";
 
@@ -75,77 +76,78 @@ const Register = () => {
     <div className="min-h-screen bg-slate-100 flex items-center justify-center px-4">
       <form
         onSubmit={handleSubmit}
-        className="p-8 bg-white rounded-2xl shadow-xl w-full max-w-md"
+        className="p-6 sm:p-8 bg-white rounded-2xl shadow-xl w-full min-w-0 max-w-md wrap-anywhere **:focus-visible:outline-2 **:focus-visible:outline-offset-2 **:focus-visible:outline-blue-700 dark:**:focus-visible:outline-blue-300"
       >
-        <h2 className="text-2xl font-bold mb-2 text-blue-600">Create Account</h2>
-        <p className="text-slate-500 mb-5">Start using Munmai</p>
+        <h2 className="text-2xl font-bold mb-2 text-blue-700 dark:text-blue-300">Create Account</h2>
+        <p className="text-slate-600 mb-5">Start using Munmai</p>
 
         {statusMessage && (
           <div
+            role={statusMessage.type === "error" ? "alert" : "status"}
             className={`mb-4 p-3 rounded-lg text-sm font-medium border ${
               statusMessage.type === "success"
-                ? "bg-green-50 text-green-700 border-green-200"
-                : "bg-red-50 text-red-700 border-red-200"
+                ? "bg-green-50 text-green-700 border-green-200 dark:bg-green-950 dark:text-green-200 dark:border-green-800"
+                : "bg-red-50 text-red-700 border-red-200 dark:bg-red-950 dark:text-red-200 dark:border-red-800"
             }`}
           >
             {statusMessage.text}
           </div>
         )}
 
-        <input
+        <AuthField
+          id="register-name"
+          label="Full Name"
+          name="name"
           type="text"
-          placeholder="Full Name"
-          required
-          className="w-full p-3 mb-4 border rounded-lg"
+          autoComplete="name"
           value={formData.name}
           onChange={(e) => handleChange("name", e.target.value)}
           disabled={loading}
         />
 
-        <div className="mb-4">
-          <input
-            type="text"
-            placeholder="Username"
-            required
-            minLength="3"
-            pattern="[A-Za-z0-9_]+"
-            autoCapitalize="none"
-            autoComplete="username"
-            className="w-full p-3 border rounded-lg"
-            value={formData.username}
-            onChange={(e) => handleChange("username", e.target.value)}
-            disabled={loading}
-          />
-          <p className="mt-1 text-xs text-slate-500">
-            Use letters, numbers, and underscores only.
-          </p>
-        </div>
+        <AuthField
+          id="register-username"
+          label="Username"
+          name="username"
+          type="text"
+          autoComplete="username"
+          minLength="3"
+          pattern="[A-Za-z0-9_]+"
+          autoCapitalize="none"
+          hint="Use letters, numbers, and underscores only."
+          value={formData.username}
+          onChange={(e) => handleChange("username", e.target.value)}
+          disabled={loading}
+        />
 
-        <input
+        <AuthField
+          id="register-email"
+          label="Email"
+          name="email"
           type="email"
-          placeholder="Email"
-          required
-          className="w-full p-3 mb-4 border rounded-lg"
+          autoComplete="email"
           value={formData.email}
           onChange={(e) => handleChange("email", e.target.value)}
           disabled={loading}
         />
 
-        <input
+        <AuthField
+          id="register-password"
+          label="Password"
+          name="password"
           type="password"
-          placeholder="Password"
-          required
-          className="w-full p-3 mb-4 border rounded-lg"
+          autoComplete="new-password"
           value={formData.password}
           onChange={(e) => handleChange("password", e.target.value)}
           disabled={loading}
         />
 
-        <input
+        <AuthField
+          id="register-confirmPassword"
+          label="Confirm Password"
+          name="confirmPassword"
           type="password"
-          placeholder="Confirm Password"
-          required
-          className="w-full p-3 mb-4 border rounded-lg"
+          autoComplete="new-password"
           value={formData.confirmPassword}
           onChange={(e) => handleChange("confirmPassword", e.target.value)}
           disabled={loading}
@@ -154,14 +156,14 @@ const Register = () => {
         <button
           type="submit"
           disabled={loading}
-          className="w-full bg-blue-600 text-white p-3 rounded-lg hover:bg-blue-700 font-semibold disabled:bg-blue-400 disabled:cursor-not-allowed"
+          className="w-full bg-blue-700 text-white p-3 rounded-lg hover:bg-blue-800 font-semibold disabled:bg-slate-600 disabled:cursor-not-allowed"
         >
           {loading ? "Creating account..." : "Register"}
         </button>
 
         <p className="mt-4 text-sm text-slate-600 text-center">
           Already have an account?{" "}
-          <Link to="/login" className="text-blue-600 font-semibold hover:underline">
+          <Link to="/login" className="text-blue-700 dark:text-blue-300 font-semibold hover:underline">
             Login
           </Link>
         </p>
