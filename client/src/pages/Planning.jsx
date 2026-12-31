@@ -21,6 +21,7 @@ import {
   formatPlanDetailsDate,
   isStrictCalendarDate,
   getApiErrorMessage,
+  getMinimumPayday,
   getSaveOutcomeMessage,
   getTodayCalendarDate,
   getPlanningChangeState,
@@ -65,7 +66,14 @@ const Planning = () => {
   const addPaymentButtonRef = useRef(null);
   const restoreAddPaymentFocusRef = useRef(false);
   const [formErrors, setFormErrors] = useState({ obligations: [] });
-  const [safeToSpend, setSafeToSpend] = useState(null);
+  const [savedResult, setSavedResult] = useState(null);
+  const safeToSpend = savedResult?.result;
+  const paydayRef = useRef(null);
+  useEffect(() => {
+    if (!task.focusPayday) return;
+    paydayRef.current?.focus({ preventScroll: true });
+    paydayRef.current?.scrollIntoView({ block: "center" });
+  }, [task]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [refreshIncomplete, setRefreshIncomplete] = useState(false);
@@ -111,14 +119,14 @@ const Planning = () => {
     if (isPlanningExperienceComplete(loaded)) {
       setForm(loaded.form);
       savedFormRef.current = loaded.form;
-      setSafeToSpend(loaded.safeToSpend);
+      setSavedResult({ result: loaded.safeToSpend, paydayRecovery: loaded.paydayRecovery });
       setTask({ kind: loaded.form.nextPayday ? 'summary' : 'details' });
       setNextCyclePreview(null);
       setPreparedPlanActive(false);
       setRefreshIncomplete(false);
     } else {
       // Never combine a successful read with an older or failed counterpart.
-      setSafeToSpend(null);
+      setSavedResult(null);
     }
 
     setLoadError(
@@ -161,7 +169,7 @@ const Planning = () => {
       applyLoadedExperience(loaded);
       setMessage({ type: 'success', text: 'Saved result refreshed.' });
     } else {
-      setSafeToSpend(null);
+      setSavedResult(null);
       setResultError('Plan saved. Couldn’t refresh the result.');
     }
     setLoading(false);
@@ -348,7 +356,9 @@ const Planning = () => {
     cancelSuccessTimer();
     setMessage(null);
 
-    const validation = validatePlanningForm(form);
+    // The editor can stay open across UTC midnight without rendering again.
+    const options = { today: getMinimumPayday(safeToSpend) };
+    const validation = validatePlanningForm(form, options);
 
     if (!validation.valid) {
       savingGuardRef.current.release();
@@ -368,7 +378,7 @@ const Planning = () => {
     setLoadError("");
 
     try {
-      const loaded = await savePlanningExperience(form, planningApi);
+      const loaded = await savePlanningExperience(form, planningApi, options);
       const outcome = getSaveOutcomeMessage(loaded);
 
       if (outcome.type === "error") {
@@ -378,7 +388,7 @@ const Planning = () => {
         setTask({ kind: 'summary' });
         savedFormRef.current = loaded.savedForm;
         setForm(loaded.savedForm);
-        setSafeToSpend(null);
+        setSavedResult(null);
         setResultError("Plan saved. Couldn’t refresh the result.");
         setMessage(null);
         setFormErrors({ obligations: [] });
@@ -457,6 +467,8 @@ const Planning = () => {
         {refreshIncomplete && <button type="button" onClick={retryRefresh} disabled={disabled || pendingChanges} className="min-h-11 rounded-xl border px-4 py-2 font-bold dark:text-white">Retry refresh</button>}
         {newPayment && !newPaymentActive && !prepareNextCycleOpen && <button type="button" onClick={handleAddObligation} className="min-h-11 rounded-xl border px-4 py-2 dark:text-white">Resume payment draft</button>}
         <SafeToSpendCard result={safeToSpend} loading={loading} error={resultError}
+          paydayRecovery={savedResult?.paydayRecovery} disabled={disabled}
+          onRecoverPayday={() => setTask({ kind: 'details', focusPayday: true })}
           contextLabel="Current saved plan"
           contextNote={preparedPlanActive ? "Saved result · prepared plan not yet saved." : formDirty ? "Saved result · edits not included." : prepareNextCycleOpen ? "Saved result · preview not included." : ""}
           onReview={() => { setTask({ kind: 'details' }); document.getElementById('planning-editor')?.scrollIntoView({ block: 'start' }); }} />
@@ -498,8 +510,9 @@ const Planning = () => {
                   <span className="mb-1 block text-sm font-bold text-slate-700">When is your next payday?</span>
                   <input
                     id="planning-next-payday"
+                    ref={paydayRef}
                     type="date"
-                    min={getTodayCalendarDate()}
+                    min={getMinimumPayday(safeToSpend)}
                     value={form.nextPayday}
                     onChange={(event) => updateField("nextPayday", event.target.value)}
                     disabled={disabled}
