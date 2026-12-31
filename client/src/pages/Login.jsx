@@ -2,6 +2,7 @@ import { useState, useContext, useMemo, useEffect } from "react";
 import { useNavigate, Link, useLocation } from "react-router-dom";
 import api from "../api/axios";
 import { AuthContext } from "../context/authContext";
+import AuthField from "../components/AuthField";
 import LegalFooter from "../components/LegalFooter";
 import { trackError, trackEvent } from "../utils/telemetry";
 
@@ -103,6 +104,7 @@ const Login = () => {
       setStatusMessage({
         type: "error",
         text: "Enter your email address first.",
+        field: "email",
       });
       return;
     }
@@ -133,17 +135,18 @@ const Login = () => {
     <div className="min-h-screen bg-slate-100 flex items-center justify-center px-4">
       <form
         onSubmit={handleSubmit}
-        className="p-8 bg-white rounded-2xl shadow-xl w-full max-w-md"
+        className="p-6 sm:p-8 bg-white rounded-2xl shadow-xl w-full min-w-0 max-w-md wrap-anywhere **:focus-visible:outline-2 **:focus-visible:outline-offset-2 **:focus-visible:outline-blue-700 dark:**:focus-visible:outline-blue-300"
       >
-        <h2 className="text-2xl font-bold mb-2 text-blue-600">Munmai Login</h2>
-        <p className="text-slate-500 mb-5">Sign in to continue</p>
+        <h2 className="text-2xl font-bold mb-2 text-blue-700 dark:text-blue-300">Munmai Login</h2>
+        <p className="text-slate-600 mb-5">Sign in to continue</p>
 
         {verifiedMessage && (
           <div
+            role={verifiedMessage.type === "error" ? "alert" : "status"}
             className={`mb-4 p-3 rounded-lg text-sm font-medium ${
               verifiedMessage.type === "success"
-                ? "bg-green-50 text-green-700 border border-green-200"
-                : "bg-red-50 text-red-700 border border-red-200"
+                ? "bg-green-50 text-green-700 border border-green-200 dark:bg-green-950 dark:text-green-200 dark:border-green-800"
+                : "bg-red-50 text-red-700 border border-red-200 dark:bg-red-950 dark:text-red-200 dark:border-red-800"
             }`}
           >
             {verifiedMessage.text}
@@ -152,19 +155,20 @@ const Login = () => {
 
         {statusMessage && (
           <div
+            role={statusMessage.type === "error" ? "alert" : "status"}
             className={`mb-4 p-3 rounded-lg text-sm font-medium ${
               statusMessage.type === "success"
-                ? "bg-green-50 text-green-700 border border-green-200"
-                : "bg-red-50 text-red-700 border border-red-200"
+                ? "bg-green-50 text-green-700 border border-green-200 dark:bg-green-950 dark:text-green-200 dark:border-green-800"
+                : "bg-red-50 text-red-700 border border-red-200 dark:bg-red-950 dark:text-red-200 dark:border-red-800"
             }`}
           >
-            <p>{statusMessage.text}</p>
+            <p id="login-message">{statusMessage.text}</p>
             {statusMessage.canResend && (
               <button
                 type="button"
                 onClick={handleResendVerification}
                 disabled={resending}
-                className="mt-2 font-semibold underline disabled:no-underline disabled:opacity-60"
+                className="mt-2 font-semibold underline disabled:no-underline disabled:cursor-wait"
               >
                 {resending ? "Sending..." : "Resend verification email"}
               </button>
@@ -172,36 +176,38 @@ const Login = () => {
           </div>
         )}
 
-        <input
+        <AuthField
+          id="login-email"
+          label="Email"
+          name="email"
           type="email"
-          placeholder="Email"
-          required
-          className="w-full p-3 mb-4 border rounded-lg"
+          autoComplete="username"
+          errorId={statusMessage?.field === "email" ? "login-message" : undefined}
           value={formData.email}
-          onChange={(e) =>
-            setFormData({ ...formData, email: e.target.value })
-          }
+          onChange={(e) => {
+            if (statusMessage?.field === "email") setStatusMessage(null);
+            setFormData({ ...formData, email: e.target.value });
+          }}
         />
 
-        <input
+        <AuthField
+          id="login-password"
+          label="Password"
+          name="password"
           type="password"
-          placeholder="Password"
-          required
-          className="w-full p-3 mb-4 border rounded-lg"
+          autoComplete="current-password"
           value={formData.password}
-          onChange={(e) =>
-            setFormData({ ...formData, password: e.target.value })
-          }
+          onChange={(e) => setFormData({ ...formData, password: e.target.value })}
         />
 
-        <button className="w-full bg-blue-600 text-white p-3 rounded-lg hover:bg-blue-700 font-semibold">
+        <button type="submit" className="w-full bg-blue-700 text-white p-3 rounded-lg hover:bg-blue-800 font-semibold">
           Login
         </button>
 
         <p className="mt-3 text-center text-sm">
           <Link
             to="/forgot-password"
-            className="font-semibold text-blue-600 hover:underline"
+            className="font-semibold text-blue-700 dark:text-blue-300 hover:underline"
           >
             Forgot password?
           </Link>
@@ -209,7 +215,7 @@ const Login = () => {
 
         <p className="mt-4 text-sm text-slate-600 text-center">
           Don&apos;t have an account?{" "}
-          <Link to="/register" className="text-blue-600 font-semibold hover:underline">
+          <Link to="/register" className="text-blue-700 dark:text-blue-300 font-semibold hover:underline">
             Register
           </Link>
         </p>

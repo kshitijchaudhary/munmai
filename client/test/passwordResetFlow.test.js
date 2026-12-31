@@ -28,7 +28,8 @@ test("web forgot-password uses the neutral backend request flow", () => {
     /If an account exists, a password reset email has been sent\./
   );
   assert.match(source, /type="email"/);
-  assert.match(source, /required/);
+  assert.match(source, /<AuthField/);
+  assert.match(readClientSource("../src/components/AuthField.jsx"), /required/);
   assert.match(source, /disabled=\{loading\}/);
 });
 
