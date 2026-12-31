@@ -453,13 +453,39 @@ export const scheduleTransientClear = (callback, delay = 2500) => {
   return () => clearTimeout(timer);
 };
 
+export const getCalculationDate = (result) =>
+  isStrictCalendarDate(result?.horizon?.start) ? result.horizon.start : getTodayCalendarDate();
+
+export const getMinimumPayday = (result, today = getTodayCalendarDate()) => {
+  const start = result?.horizon?.start;
+  return isStrictCalendarDate(start) && start > today ? start : today;
+};
+
+const getPaydayRecovery = (payday, today) => {
+  if (payday == null || payday === "") {
+    return { reason: "missing", message: "Add your next payday to calculate your estimate.", action: "Add payday" };
+  }
+  if (!isStrictCalendarDate(payday)) {
+    return { reason: "invalid", message: "Your saved payday is invalid. Choose a valid date.", action: "Correct payday" };
+  }
+  if (payday < today) {
+    return { reason: "expired", message: "Your saved payday has passed. Choose today or a later date.", action: "Update payday" };
+  }
+  return null;
+};
+
 export const loadPlanningExperience = async (planningApi) => {
   const [planningResult, safeToSpendResult] = await Promise.allSettled([
     planningApi.getPlanning(),
     planningApi.getSafeToSpend(),
   ]);
 
+  // The date input normalizes both invalid and missing saved dates to "".
+  const planning = planningResult.value?.planning ?? planningResult.value;
   return {
+    paydayRecovery: planning && safeToSpendResult.value
+      ? getPaydayRecovery(planning.nextPayday, getCalculationDate(safeToSpendResult.value))
+      : null,
     form:
       planningResult.status === "fulfilled"
         ? createPlanningForm(planningResult.value)

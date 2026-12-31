@@ -36,6 +36,7 @@ for (const width of [1440, 375, 320]) {
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     let saved = structuredClone(baseline);
+    let asOf = '2099-10-10';
     let mode = 'normal';
     const calls = [];
     await page.route('**/*', async (route) => {
@@ -54,7 +55,7 @@ for (const width of [1440, 375, 320]) {
         return send({ planning: saved });
       }
       if (path === 'planning') return mode === 'plan-read-fail' ? send({ message: 'Plan read failed' }, 500) : send({ planning: saved });
-      if (path === 'planning/safe-to-spend') return mode === 'result-read-fail' ? send({ message: 'Result read failed' }, 500) : send(calculateSafeToSpend(saved, { asOf: '2099-10-10' }));
+      if (path === 'planning/safe-to-spend') return mode === 'result-read-fail' ? send({ message: 'Result read failed' }, 500) : send(calculateSafeToSpend(saved, { asOf }));
       if (path === 'planning/prepare-next-cycle') return send(prepareNextPlanningCycle(saved, { nextPayday: route.request().postDataJSON().nextPayday, asOf: new Date('2099-10-10T12:00:00Z') }));
       return send(['income', 'expenses'].includes(path) ? [] : {});
     });
@@ -73,6 +74,49 @@ for (const width of [1440, 375, 320]) {
     const save = () => page.getByRole('button', { name: /^Save (plan|all changes)$/ }).click();
     const prepare = () => page.getByRole('button', { name: 'Prepare next payday plan', exact: true }).click();
     const assertOnePaymentEditor = async () => assert.equal(await page.locator('input[placeholder="Phone, car payment, Amex"]').count(), 1);
+    await t.test('payday recovery keeps warnings and unsaved edits in both themes', async () => {
+      const payday = page.locator('#planning-next-payday');
+      const recover = async (name) => {
+        const button = page.getByRole('button', { name, exact: true });
+        await button.press('Enter');
+        await page.locator('#planning-next-payday:focus').waitFor();
+        assert.equal(await payday.getAttribute('min'), '2099-10-10');
+        assert.ok(await payday.evaluate(input => {
+          const rect = input.getBoundingClientRect();
+          return rect.top >= 0 && rect.bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth;
+        }));
+      };
+      for (const theme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.goto(origin + '/planning');
+        await page.evaluate(value => localStorage.setItem('munmai-theme', value), theme);
+        for (const [nextPayday, action] of [[null, 'Add payday'], ['2099-02-29', 'Correct payday'], ['2099-10-09', 'Update payday']]) {
+          saved = { ...baseline, currentCash: null, nextPayday };
+          await page.goto(origin + '/planning');
+          await page.getByRole('heading', { name: 'Estimate incomplete' }).waitFor();
+          assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+          await page.getByText('Current cash is missing or unusable.', { exact: true }).first().waitFor();
+          await recover(action);
+          assert.equal(await payday.inputValue(), action === 'Update payday' ? nextPayday : '');
+        }
+        await page.locator('#planning-current-cash').fill('150.25');
+        await payday.fill('2099-10-10');
+        await page.getByRole('button', { name: 'Edit Fixed bill' }).click();
+        await page.getByLabel('How much?', { exact: false }).fill('120.35');
+        await page.getByRole('button', { name: '+ Add payment' }).click();
+        const draft = page.locator('#new-payment-editor input[id$="-name"]');
+        await draft.fill('Pending bill');
+        await recover('Update payday');
+        assert.equal(await payday.inputValue(), '2099-10-10');
+        assert.equal(await page.locator('#planning-current-cash').inputValue(), '150.25');
+        await page.getByRole('button', { name: 'Resume payment draft' }).click();
+        assert.equal(await draft.inputValue(), 'Pending bill');
+        await page.getByRole('button', { name: 'Edit Fixed bill' }).click();
+        assert.equal(await page.getByLabel('How much?', { exact: false }).inputValue(), '120.35');
+        assert.equal(writes(), 0);
+      }
+      saved = structuredClone(baseline);
+    });
     await fresh();
 
     await t.test('exclusive tasks preserve details, existing payment, and separate new draft', async () => {
@@ -263,6 +307,29 @@ for (const width of [1440, 375, 320]) {
       await dialog.getByRole('button', { name: 'Discard and leave', exact: true }).click();
       await page.waitForURL('**/login');
       assert.equal(await page.evaluate(() => localStorage.getItem('user')), null);
+    });
+    await t.test('save rechecks UTC midnight without an intervening edit', async () => {
+      saved = structuredClone(baseline);
+      asOf = '2026-12-30';
+      await fresh();
+      await page.clock.setFixedTime(new Date('2026-12-30T23:59:59Z'));
+      await page.getByRole('button', { name: 'Edit plan', exact: true }).click();
+      const payday = page.locator('#planning-next-payday');
+      await payday.fill('2026-12-30');
+      await page.locator('#planning-current-cash').fill('123.45');
+      const before = writes();
+      await page.clock.setFixedTime(new Date('2026-12-31T00:00:00Z'));
+      await save();
+      await page.locator('#planning-next-payday-error').waitFor();
+      assert.equal(writes(), before);
+      assert.equal(await payday.getAttribute('min'), '2026-12-31');
+      assert.equal(await payday.inputValue(), '2026-12-30');
+      assert.equal(await page.locator('#planning-current-cash').inputValue(), '123.45');
+      await payday.fill('2026-12-31');
+      await save();
+      await page.getByText('Plan saved', { exact: true }).waitFor();
+      assert.equal(writes(), before + 1);
+      assert.equal(saved.nextPayday, '2026-12-31');
     });
   });
 }

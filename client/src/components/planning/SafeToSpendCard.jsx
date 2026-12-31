@@ -1,7 +1,10 @@
 import { buildSafeToSpendViewModel, formatCad } from "../../utils/planningPage";
 
-const SafeToSpendCard = ({ result, loading, error, contextLabel = "Saved plan", contextNote = "", onReview }) => {
+const SafeToSpendCard = ({ result, loading, error, contextLabel = "Saved plan", contextNote = "", onReview, paydayRecovery, onRecoverPayday, disabled }) => {
   const view = buildSafeToSpendViewModel(result);
+  const warnings = paydayRecovery
+    ? view.warnings.filter((warning) => warning.code !== "MISSING_NEXT_PAYDAY")
+    : view.warnings;
   return (
     <section aria-labelledby="safe-to-spend-heading" className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 md:p-6">
       <p className="text-xs font-bold uppercase tracking-widest text-slate-500">{contextLabel}</p>
@@ -13,8 +16,13 @@ const SafeToSpendCard = ({ result, loading, error, contextLabel = "Saved plan", 
           {view.incomplete ? (
             <div className="mt-3 space-y-2 text-sm text-slate-600 dark:text-slate-300">
               {view.knownShortfallLabel && <p className="font-bold">{view.knownShortfallLabel} · based on known amounts.</p>}
-              <p>{view.warnings[0]?.message || "Add your money, payday, and missing payment details."}</p>
-              <button type="button" onClick={onReview} className="min-h-11 font-bold underline">Review plan details</button>
+              {paydayRecovery && <p id="payday-recovery">{paydayRecovery.message}</p>}
+              {warnings.length > 0 ? <p>{warnings[0].message}</p> : !paydayRecovery && <p>Add your money, payday, and missing payment details.</p>}
+              <button type="button" disabled={disabled} onClick={paydayRecovery ? onRecoverPayday : onReview}
+                aria-describedby={paydayRecovery ? "payday-recovery" : undefined}
+                className="min-h-11 rounded font-bold underline focus-visible:outline focus-visible:outline-indigo-500">
+                {paydayRecovery?.action || "Review plan details"}
+              </button>
             </div>
           ) : null}
           {result?.breakdown?.essentialBuffer != null && (
@@ -41,7 +49,7 @@ const SafeToSpendCard = ({ result, loading, error, contextLabel = "Saved plan", 
             ))}
             <div className="flex flex-wrap justify-between gap-2 border-t pt-3"><dt>{view.incomplete ? "Based on known amounts" : "Remaining after payments and allowance"}</dt><dd className="font-bold">{view.amountLabel}</dd></div>
           </dl>
-          {view.warnings.length > 0 && <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-amber-800">{view.warnings.map((warning, index) => <li key={`${warning.code}-${index}`}>{warning.message}</li>)}</ul>}
+          {warnings.length > 0 && <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-amber-800 dark:text-amber-300">{warnings.map((warning, index) => <li key={`${warning.code}-${index}`}>{warning.message}</li>)}</ul>}
         </details>
       )}
     </section>

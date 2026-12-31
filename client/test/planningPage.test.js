@@ -17,6 +17,7 @@ import {
   createPlanningForm,
   createSubmissionGuard,
   getCompactPaymentStatus,
+  getMinimumPayday,
   getSaveOutcomeMessage,
   getPlanningChangeState,
   formatPlanDetailsDate,
@@ -123,6 +124,36 @@ const nextCyclePreview = {
     },
   ],
 };
+
+test("saved payday recovery uses the calculation day before normalizing form dates", async () => {
+  for (const [nextPayday, expected] of [
+    [null, "missing"], ["", "missing"], ["2099-02-29", "invalid"],
+    ["2099-10-09", "expired"], ["2099-10-10", undefined], ["2099-10-11", undefined],
+  ]) {
+    const loaded = await loadPlanningExperience({
+      getPlanning: async () => ({ planning: { nextPayday } }),
+      getSafeToSpend: async () => ({ horizon: { start: "2099-10-10" } }),
+    });
+    assert.equal(loaded.paydayRecovery?.reason, expected, String(nextPayday));
+  }
+});
+
+test("UTC rollover advances the save minimum without reinterpreting the saved payday", async () => {
+  const result = { horizon: { start: "2026-12-30" } };
+  const loaded = await loadPlanningExperience({
+    getPlanning: async () => ({ planning: { nextPayday: "2026-12-30" } }),
+    getSafeToSpend: async () => result,
+  });
+  const valid = (nextPayday, today) => validatePlanningForm(
+    { ...loaded.form, nextPayday }, { today: getMinimumPayday(result, today) },
+  ).valid;
+  assert.equal(valid("2026-12-29", "2026-12-29"), false);
+  assert.equal(valid("2026-12-30", "2026-12-30"), true);
+  assert.equal(valid("2026-12-30", "2026-12-31"), false);
+  assert.equal(valid("2026-12-31", "2026-12-31"), true);
+  assert.equal(valid("2027-01-01", "2026-12-31"), true);
+  assert.equal(loaded.paydayRecovery, null);
+});
 
 test("loads saved Planning fields and presents the backend result", async () => {
   const loaded = await loadPlanningExperience({
@@ -872,7 +903,7 @@ test("next-cycle UI keeps preview, acceptance, and persistence as explicit steps
   assert.match(pageSource, /createPlanningFormFromPreview/);
   assert.match(pageSource, /isPlanningFormDirty/);
   assert.match(pageSource, /Current saved plan/);
-  assert.match(pageSource, /savePlanningExperience\(form, planningApi\)/);
+  assert.match(pageSource, /savePlanningExperience\(form, planningApi, options\)/);
   assert.match(previewSource, /<label[\s\S]*?New next payday/);
   assert.match(previewSource, /type="date"/);
   assert.match(previewSource, /type="button"[\s\S]*?Use this plan/);
