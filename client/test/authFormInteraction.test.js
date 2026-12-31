@@ -115,17 +115,29 @@ for (const theme of ["light", "dark"]) {
 
     const submit = async (status, json, loading) => {
       pending = createPendingResponse();
-      await form.locator("button[type=submit]").click();
-      if (loading) {
-        await page.getByRole("button", { name: loading, disabled: true }).waitFor();
-        assert.equal(await form.locator("input:disabled").count(), await form.locator("input").count());
+      const before = calls.length;
+      try {
+        await form.locator("button[type=submit]").click();
+        if (loading) {
+          await form.getByRole("button", { name: loading, disabled: true }).waitFor();
+          assert.equal(await form.locator("input:disabled").count(), await form.locator("input").count());
+        }
+      } catch (error) {
+        const invalid = await form.locator("input:invalid").count();
+        throw new Error("Submit failed: invalid fields=" + invalid +
+          ", intercepted POSTs=" + (calls.length - before), { cause: error });
+      } finally {
+        pending.resolve({ status, json });
       }
-      pending.resolve({ status, json });
     };
     await t.test("recovery rejects invalid submissions and preserves the mocked request contracts", async () => {
       await page.getByRole("link", { name: "Forgot password?" }).click();
-      const address = form.getByLabel("Email", { exact: true });
+      // Both pages have an Email field. Wait for the recovery form to replace Login.
+      await page.waitForURL("**/forgot-password");
+      await form.getByRole("heading", { name: "Forgot Password", exact: true }).waitFor();
+      const address = form.locator("#forgot-email");
       await address.fill(email);
+      assert.equal(await address.inputValue(), email);
       await submit(503, { message: "Try again later." }, "Sending...");
       await form.getByRole("alert").waitFor();
       assert.equal(await address.inputValue(), email);
@@ -161,10 +173,15 @@ for (const theme of ["light", "dark"]) {
       await audit();
       await form.getByRole("link", { name: "Back to login" }).click();
       await page.waitForURL("**/login");
+      await form.locator("#login-password").waitFor();
       const request = { path: "/api/auth/forgot-password", data: { email } };
       const change = { path: "/api/auth/reset-password/fixture", data: { password, confirmPassword: password } };
       assert.deepEqual(calls.splice(0), [request, request, change, change]);
     });
+    // A failed recovery subtest must not leave the login checks on the wrong page.
+    await page.goto(origin + "/login");
+    await form.locator("#login-password").waitFor();
+    const loginStart = calls.length;
     await form.getByLabel("Email").fill(email);
     await form.getByLabel("Password").fill(password);
     await submit(403, { message: "Verify your email." });
@@ -202,7 +219,7 @@ for (const theme of ["light", "dark"]) {
     await submit(200, { name: "Test Person", token: "test." + payload + ".fixture" });
     await page.waitForURL("**/dashboard");
     const registration = { name: "Test Person", username: "test_person", email, password, confirmPassword: password };
-    assert.deepEqual(calls, [
+    assert.deepEqual(calls.slice(loginStart), [
       { path: "/api/auth/login", data: { email, password } },
       { path: "/api/auth/login", data: { email, password } },
       { path: "/api/auth/resend-verification", data: { email } },
