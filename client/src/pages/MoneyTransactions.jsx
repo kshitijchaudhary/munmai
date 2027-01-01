@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { TransactionSummary } from "../components/CashFlowCards";
 import AddTransaction from "../components/AddTransaction";
-import Modal from "../components/Modal";
 import { formatCurrency, loadPersonalTransactions, summarizeMonth } from "../utils/monthlyCashFlow";
 import Sidebar from "../components/Sidebar";
 import api from "../api/axios";
@@ -88,11 +87,14 @@ const MoneyTransactions = () => {
     setLoadState("loading");
     try {
       const next = await loadPersonalTransactions(api, request.signal);
-      if (request.signal.aborted) return;
+      if (request.signal.aborted) return false;
       setData(next);
       setLoadState("ready");
+      setStatusMessage(current => current?.type === "refreshError" ? null : current);
+      return true;
     } catch {
       if (!request.signal.aborted) setLoadState("error");
+      return false;
     }
   }, []);
 
@@ -205,12 +207,6 @@ const MoneyTransactions = () => {
     setEditingTransaction(null);
   };
 
-  const handleTransactionSaved = async () => {
-    await fetchTransactions();
-    setTransactionModalOpen(false);
-    setEditingTransaction(null);
-  };
-
   return (
     <div className="min-h-screen bg-slate-50 pb-20">
       <Sidebar />
@@ -227,6 +223,7 @@ const MoneyTransactions = () => {
           </div>
 
           <button
+            id="add-transaction-button"
             type="button"
             onClick={() => {
               setEditingTransaction(null);
@@ -240,6 +237,7 @@ const MoneyTransactions = () => {
 
         {statusMessage?.message && (
           <div
+            role={statusMessage.type === "success" ? "status" : "alert"}
             className={`mb-6 rounded-2xl border px-4 py-3 text-sm font-medium ${
               statusMessage.type === "success"
                 ? "border-emerald-200 bg-emerald-50 text-emerald-900"
@@ -387,19 +385,15 @@ const MoneyTransactions = () => {
           </section>
         </div>
 
-        <Modal
-          open={transactionModalOpen}
-          onClose={closeTransactionModal}
-          title={editingTransaction ? "Edit Transaction" : "Add Transaction"}
-          description="Record income or expenses without leaving the transaction list."
-        >
+        {transactionModalOpen && (
           <AddTransaction
-            onTransactionAdded={handleTransactionSaved}
+            key={editingTransaction?._id ?? "new"}
+            onTransactionAdded={fetchTransactions}
             editingTransaction={editingTransaction}
-            onCancelEdit={closeTransactionModal}
+            onClose={closeTransactionModal}
             onStatusMessage={pushStatusMessage}
           />
-        </Modal>
+        )}
       </main>
     </div>
   );
@@ -480,6 +474,7 @@ const TransactionRow = ({ item, onDelete, onEdit, deleting, onStatusMessage }) =
           </p>
           <button
             type="button"
+            id={`edit-${item.transactionType}-${item._id}`}
             onClick={() => onEdit(item)}
             className="text-sm font-semibold text-indigo-600 hover:underline"
           >

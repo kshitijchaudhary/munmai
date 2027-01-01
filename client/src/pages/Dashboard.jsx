@@ -110,6 +110,7 @@ const Dashboard = () => {
   const [loading, setLoading] = useState(true);
   const [transactionDataLoaded, setTransactionDataLoaded] = useState(false);
   const [transactionError, setTransactionError] = useState("");
+  const [savedRefreshError, setSavedRefreshError] = useState("");
   const [budgetError, setBudgetError] = useState("");
   const [debtRealityError, setDebtRealityError] = useState("");
   const [selectedMonth, setSelectedMonth] = useState(CURRENT_MONTH);
@@ -180,7 +181,11 @@ const Dashboard = () => {
       );
     }
 
+    const refreshed = [incomeResult, expenseResult, budgetResult, debtRealityResult]
+      .every(result => result.status === "fulfilled");
+    if (refreshed) setSavedRefreshError("");
     setLoading(false);
+    return refreshed;
   }, []);
 
   useEffect(() => {
@@ -305,18 +310,13 @@ const Dashboard = () => {
   };
 
   const hasAnyTransactions = transactionDataLoaded && stats.allTransactions.length > 0;
-  const dashboardLoadError =
+  const dashboardLoadError = savedRefreshError || (
     transactionError || budgetError || debtRealityError
       ? "We couldn't load your dashboard data yet. Refresh the dashboard to try again."
-      : "";
+      : "");
   const isDashboardRetrying = loading && Boolean(dashboardLoadError);
 
-  const handleTransactionSaved = async () => {
-    setTransactionModalOpen(false);
-    await fetchDashboardData();
-  };
-
-  if (loading && !hasAnyTransactions && !dashboardLoadError) {
+  if (loading && !hasAnyTransactions && !dashboardLoadError && !transactionModalOpen) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
         <Sidebar />
@@ -348,7 +348,7 @@ const Dashboard = () => {
         {dashboardLoadError && (
           <div className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <span>{dashboardLoadError}</span>
+              <span role="alert">{dashboardLoadError}</span>
               <button
                 type="button"
                 onClick={fetchDashboardData}
@@ -596,17 +596,13 @@ const Dashboard = () => {
           </form>
         </Modal>
 
-        <Modal
-          open={transactionModalOpen}
-          onClose={() => setTransactionModalOpen(false)}
-          title="Add Transaction"
-          description="Record income or expenses without leaving the dashboard."
-        >
+        {transactionModalOpen && (
           <AddTransaction
-            onTransactionAdded={handleTransactionSaved}
-            onCancelEdit={() => setTransactionModalOpen(false)}
+            onTransactionAdded={fetchDashboardData}
+            onStatusMessage={(type, message) => setSavedRefreshError(type === "refreshError" ? message : "")}
+            onClose={() => setTransactionModalOpen(false)}
           />
-        </Modal>
+        )}
 
         <ReceiptUploadModal
           isOpen={receiptUploadModalOpen}
