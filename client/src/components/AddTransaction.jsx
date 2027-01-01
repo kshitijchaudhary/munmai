@@ -8,6 +8,9 @@ import {
 } from "../utils/transactionDateValidation";
 import { submitTransactionRequest } from "../utils/transactionSubmission";
 
+// Match the server's transaction money limit.
+const MAX_TRANSACTION_AMOUNT = 100_000_000;
+
 const expenseCategories = [
   "Rent",
   "Food",
@@ -379,16 +382,22 @@ const AddTransaction = ({ onTransactionAdded, editingTransaction, onClose, onSta
     if (saving.current) return;
     const dateError = validateDate(formData.date);
     if (dateError) return showError("date", dateError);
-    if (!formData.amount) return showError("amount", "Enter an amount.");
-    if (type === "expense" ? !formData.recipient.trim() : !formData.source) {
+    const amount = Number(formData.amount);
+    if (!Number.isFinite(amount) || amount < 0.01 || amount > MAX_TRANSACTION_AMOUNT) {
+      return showError("amount", "Enter an amount from $0.01 to $100,000,000.00.");
+    }
+    if (!/^(?:\d+|\d*\.\d{1,2})$/.test(formData.amount)) {
+      return showError("amount", "Use a dollar amount with at most two decimal places.");
+    }
+    if (!formData[nameField].trim()) {
       return showError(nameField, type === "expense" ? "Enter a vendor or payee." : "Enter a source.");
     }
     if (!formData.category) return showError("category", "Choose a category.");
     if (type === "expense" && formData.deductible) {
       if (!formData.taxCategory) return showError("taxCategory", "Choose a tax category.");
-      if (!formData.deductiblePercent || Number(formData.deductiblePercent) <= 0 ||
-          Number(formData.deductiblePercent) > 100) {
-        return showError("deductiblePercent", "Deductible percent must be between 1 and 100.");
+      const percent = Number(formData.deductiblePercent);
+      if (!Number.isInteger(percent) || percent < 1 || percent > 100) {
+        return showError("deductiblePercent", "Enter a whole percentage from 1 to 100.");
       }
     }
 
@@ -397,7 +406,7 @@ const AddTransaction = ({ onTransactionAdded, editingTransaction, onClose, onSta
     setFormStatus(null);
     try {
       const payload = type === "expense" ? buildExpenseFormData() : {
-        amount: formData.amount,
+        amount,
         source: formData.source,
         category: formData.category,
         notes: formData.notes,
@@ -499,7 +508,7 @@ const AddTransaction = ({ onTransactionAdded, editingTransaction, onClose, onSta
             </div>
           )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field {...field("amount")} label="Amount" type="number" required min="0" step="0.01" />
+            <Field {...field("amount")} label="Amount" type="number" required min="0.01" max={MAX_TRANSACTION_AMOUNT} step="0.01" />
             <Field {...field(nameField)} label={nameLabel} type="text" required />
           </div>
           <Field {...field("category")} label="Category" as="select">
@@ -542,7 +551,7 @@ const AddTransaction = ({ onTransactionAdded, editingTransaction, onClose, onSta
                         <option value={baseline.taxCategory}>{baseline.taxCategory}</option>}
                       {taxCategories.map(category => <option key={category}>{category}</option>)}
                     </Field>
-                    <Field {...field("deductiblePercent")} label="Deductible %" type="number" min="0" max="100" step="1" />
+                    <Field {...field("deductiblePercent")} label="Deductible %" type="number" required min="1" max="100" step="1" />
                   </div>
                 )}
                 <div className="space-y-2 text-sm">
