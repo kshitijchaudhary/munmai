@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import { createRequire } from "node:module";
 import process from "node:process";
 import test from "node:test";
+import { validateMoneyAmount } from "../../server/utils/moneyAmount.js";
 import { measureContrast } from "../test-utils/measureContrast.js";
 
 const { PLANNING_UI_URL: url, PLANNING_PLAYWRIGHT_PATH: runtime } = process.env;
@@ -67,7 +68,12 @@ for (const theme of ["light", "dark"]) {
         const body = new Response(request.postDataBuffer(), { headers: { "Content-Type": request.headers()["content-type"] } });
         data = Object.fromEntries(await body.formData());
         if (data.receipt) data.receipt = data.receipt.name;
-      } else data = request.postDataJSON();
+      } else {
+        if (!request.headers()["content-type"]?.startsWith("application/json")) {
+          errors.push("Expected an income JSON request");
+        }
+        data = request.postDataJSON();
+      }
       writes.push({ method: request.method(), path, data });
       if (delay) await delay.promise;
       return reject ? route.fulfill({ status: 422, json: { message: "Fixture save failed" } }) : route.fulfill({ json: {} });
@@ -279,7 +285,7 @@ for (const theme of ["light", "dark"]) {
     await closed();
     await focused(dashboardAdd);
     assert.deepEqual(writes[4], { method: "POST", path: "income", data: {
-      amount: "20.05", source: "Fixture job", category: "Salary", date: "2026-06-30", notes: "Fixture note",
+      amount: 20.05, source: "Fixture job", category: "Salary", date: "2026-06-30", notes: "Fixture note",
     } });
     await page.goto(origin + "/money/transactions?type=income#add-transaction");
     await focused(amount);
@@ -336,6 +342,125 @@ for (const theme of ["light", "dark"]) {
         assert.equal(expenseReads, reads + 1);
         assert.equal(writes.length, before + 1);
         assert.equal(await dialog.count(), 0);
+      });
+    }
+    const expectInvalid = async (input, submit, before) => {
+      await button(submit).click();
+      await focused(input);
+      assert.equal(await input.getAttribute("aria-invalid"), "true");
+      const description = await input.getAttribute("aria-describedby");
+      assert.ok(await dialog.locator(`#${description}[role=alert]`).isVisible());
+      assert.equal(writes.length, before);
+    };
+
+    for (const edit of [false, true]) {
+      const action = edit ? "Update" : "Save";
+      await t.test(action + " expense enforces amount limits and preserves the receipt", async () => {
+        await page.goto(origin + "/money/transactions");
+        await (edit ? editExpense : add).click();
+        const before = writes.length;
+        if (!edit) {
+          await payee.fill("Boundary fixture");
+          await button("More details").click();
+        }
+        await upload.setInputFiles(receipt);
+        await field("Notes (optional)").fill("Keep my draft");
+        for (const value of ["0", "-0.01", "0.001", "12.345", "100000000.01"]) {
+          await amount.fill(value);
+          await expectInvalid(amount, action + " expense", before);
+          assert.equal(await amount.inputValue(), value);
+        }
+        assert.equal(await upload.evaluate(el => el.files[0].name), receipt.name);
+        assert.equal(await field("Notes (optional)").inputValue(), "Keep my draft");
+        const valid = edit ? "100000000.00" : "0.01";
+        await amount.fill(valid);
+        await button(action + " expense").click();
+        await closed();
+        assert.equal(writes.length, before + 1);
+        assert.equal(writes.at(-1).data.amount, valid);
+        assert.equal(writes.at(-1).data.receipt, receipt.name);
+        if (!edit) {
+          assert.equal(writes.at(-1).data.deductible, "false");
+          assert.equal(writes.at(-1).data.deductiblePercent, "0");
+        }
+      });
+
+      await t.test(action + " income rejects blank sources and invalid amounts without writing", async () => {
+        await page.goto(origin + "/money/transactions?type=income");
+        await (edit ? page.locator("#edit-income-i") : add).click();
+        const before = writes.length;
+        const source = field("Source");
+        await amount.fill("1.20");
+        await source.fill("  \u00a0 ");
+        await expectInvalid(source, action + " income", before);
+        assert.equal(await amount.inputValue(), "1.20");
+        await source.fill("  Fixture job  ");
+        for (const value of ["", "-1", "0.00", "0.001", "12.345", "1.230", "100000000.01"]) {
+          await amount.fill(value);
+          await expectInvalid(amount, action + " income", before);
+          assert.equal(await amount.inputValue(), value);
+        }
+        await amount.fill("1.20");
+        await button(action + " income").click();
+        await closed();
+        assert.equal(writes.length, before + 1);
+        assert.equal(writes.at(-1).data.source, "  Fixture job  ");
+        assert.equal(writes.at(-1).data.amount, 1.2);
+      });
+
+      await t.test(action + " income sends JSON numbers accepted by the backend", async () => {
+        await page.goto(origin + "/money/transactions?type=income");
+        for (const [raw, expected] of [["0.01", 0.01], ["20.05", 20.05], ["125.50", 125.5], ["100000000", 100000000]]) {
+          const before = writes.length;
+          await (edit ? page.locator("#edit-income-i") : add).click();
+          await amount.fill(raw);
+          await field("Source").fill("Fixture income");
+          assert.equal(await amount.inputValue(), raw);
+          await button(action + " income").click();
+          await closed();
+          assert.equal(writes.length, before + 1);
+          const { method, path, data } = writes.at(-1);
+          assert.equal(method, edit ? "PUT" : "POST");
+          assert.equal(path, edit ? "income/i" : "income");
+          assert.equal(typeof data.amount, "number");
+          assert.equal(data.amount, expected);
+          assert.deepEqual(validateMoneyAmount(data.amount), { valid: true, amount: expected, error: "" });
+        }
+      });
+
+      await t.test(action + " requires whole deductible percentages even when collapsed", async () => {
+        await page.goto(origin + "/money/transactions");
+        await (edit ? editExpense : add).click();
+        const before = writes.length;
+        if (!edit) {
+          await amount.fill("10.99");
+          await payee.fill("Fixture shop");
+          await button("More details").click();
+          await field("Expense type").selectOption("business");
+          await field("Include in Tax Pack").check();
+          await field("Tax category").selectOption("Meals");
+        }
+        const percent = field("Deductible %");
+        assert.equal(await percent.getAttribute("min"), "1");
+        assert.equal(await percent.getAttribute("max"), "100");
+        assert.equal(await percent.getAttribute("step"), "1");
+        assert.ok(await percent.evaluate(input => input.required));
+        await upload.setInputFiles(receipt);
+        for (const value of ["", "-1", "0", "0.5", "25.5", "101"]) {
+          await percent.fill(value);
+          await button("Hide details").click();
+          await expectInvalid(percent, action + " expense", before);
+          assert.equal(await percent.inputValue(), value);
+          assert.equal(await upload.evaluate(el => el.files[0].name), receipt.name);
+        }
+        const valid = edit ? "100" : "1";
+        await percent.fill(valid);
+        await button("Hide details").click();
+        await button(action + " expense").click();
+        await closed();
+        assert.equal(writes.length, before + 1);
+        assert.equal(writes.at(-1).data.deductiblePercent, valid);
+        assert.equal(writes.at(-1).data.receipt, receipt.name);
       });
     }
     assert.deepEqual(errors, []);
