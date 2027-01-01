@@ -1,3 +1,5 @@
+import { useId } from "react";
+
 const DocumentUploadField = ({
   label = "Document",
   helperText = "",
@@ -9,7 +11,9 @@ const DocumentUploadField = ({
   disabled = false,
   inputKey = 0,
   trustText = "",
+  compact = false,
 }) => {
+  const inputId = useId();
   const formatFileSize = (bytes) => {
     if (!bytes) return "";
     if (bytes < 1024) return `${bytes} B`;
@@ -36,6 +40,29 @@ const DocumentUploadField = ({
       </span>
     </label>
   );
+
+  if (compact) {
+    return (
+      <div className="space-y-2">
+        <label htmlFor={inputId} className="block font-semibold">{label} (optional)</label>
+        <p id={`${inputId}-help`}>{helperText} {trustText}</p>
+        <input
+          id={inputId}
+          type="file"
+          className="block min-h-11 w-full min-w-0 rounded-xl border border-slate-500 bg-white p-1 text-sm file:mr-2 file:cursor-pointer file:rounded-lg file:bg-slate-900 file:px-2 file:py-2 file:font-semibold file:text-white dark:border-slate-400 dark:bg-slate-950 dark:file:bg-slate-100 dark:file:text-slate-950"
+          aria-describedby={`${inputId}-help`}
+          accept={accept}
+          disabled={disabled}
+          onChange={event => onFileChange(event.target.files?.[0] || null)}
+        />
+        {selectedFile && (
+          <p className="wrap-anywhere" role="status">
+            {selectedFile.name} {detectedType} {formatFileSize(selectedFile.size)}
+          </p>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="sm:col-span-2">
